@@ -8,18 +8,25 @@ public sealed class CategoryChip : MonoBehaviour
     [SerializeField] private Button button;
     [SerializeField] private Image background;
     [SerializeField] private TMP_Text label;
+    [SerializeField] private Sprite filledSprite;
+    [SerializeField] private Sprite outlineSprite;
     private Color categoryColor;
     private System.Action clicked;
+
+    private static readonly Color PrimaryNavy = new Color32(30, 75, 99, 255);        // #1E4B63
+    private static readonly Color UnselectedBorder = new Color32(30, 75, 99, 102);   // 40% navy
 
     public void Bind(Button sourceButton, Image sourceBackground, TMP_Text sourceLabel)
     {
         button = sourceButton;
         background = sourceBackground;
         label = sourceLabel;
-        var outline = background.GetComponent<Outline>();
-        if (outline == null) outline = background.gameObject.AddComponent<Outline>();
-        outline.effectColor = new Color32(30, 75, 99, 120);
-        outline.effectDistance = new Vector2(2, 2);
+    }
+
+    public void SetSprites(Sprite filled, Sprite outline)
+    {
+        filledSprite = filled;
+        outlineSprite = outline;
     }
 
     public void Setup(string text, Color color, System.Action onClick)
@@ -33,25 +40,15 @@ public sealed class CategoryChip : MonoBehaviour
 
     public void SetActive(bool active)
     {
-        background.color = active ? categoryColor : new Color32(251, 244, 234, 255);
-        label.color = active ? (Contrast(categoryColor, new Color32(42, 31, 26, 255)) >= Contrast(categoryColor, Color.white)
-            ? new Color32(42, 31, 26, 255) : Color.white) : new Color32(42, 31, 26, 255);
-        var outline = GetComponent<Outline>();
-        if (outline != null) outline.enabled = !active;
-    }
+        if (background != null)
+        {
+            if (active && filledSprite != null) background.sprite = filledSprite;
+            else if (!active && outlineSprite != null) background.sprite = outlineSprite;
+            background.type = UnityEngine.UI.Image.Type.Sliced;
+            background.color = active ? PrimaryNavy : UnselectedBorder;
+        }
 
-    private static float Contrast(Color a, Color b)
-    {
-        float first = Luminance(a) + 0.05f;
-        float second = Luminance(b) + 0.05f;
-        return Mathf.Max(first, second) / Mathf.Min(first, second);
-    }
-
-    private static float Luminance(Color c)
-    {
-        float r = c.r <= 0.04045f ? c.r / 12.92f : Mathf.Pow((c.r + 0.055f) / 1.055f, 2.4f);
-        float g = c.g <= 0.04045f ? c.g / 12.92f : Mathf.Pow((c.g + 0.055f) / 1.055f, 2.4f);
-        float b = c.b <= 0.04045f ? c.b / 12.92f : Mathf.Pow((c.b + 0.055f) / 1.055f, 2.4f);
-        return 0.2126f * r + 0.7152f * g + 0.0722f * b;
+        if (label != null)
+            label.color = active ? Color.white : PrimaryNavy;
     }
 }
