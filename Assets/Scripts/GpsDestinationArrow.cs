@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.Android;
@@ -66,6 +67,19 @@ public class GpsDestinationArrow : MonoBehaviour
 
     void Start()
     {
+        if (PlayerPrefs.HasKey("GeoGlow.SelectedDestination"))
+        {
+            destinationName = PlayerPrefs.GetString("GeoGlow.SelectedDestination", destinationName);
+            if (double.TryParse(PlayerPrefs.GetString("GeoGlow.TargetLatitude"), NumberStyles.Float, CultureInfo.InvariantCulture, out double selectedLatitude))
+                targetLatitude = selectedLatitude;
+            if (double.TryParse(PlayerPrefs.GetString("GeoGlow.TargetLongitude"), NumberStyles.Float, CultureInfo.InvariantCulture, out double selectedLongitude))
+                targetLongitude = selectedLongitude;
+            PlayerPrefs.DeleteKey("GeoGlow.SelectedDestination");
+            PlayerPrefs.DeleteKey("GeoGlow.TargetLatitude");
+            PlayerPrefs.DeleteKey("GeoGlow.TargetLongitude");
+            PlayerPrefs.Save();
+        }
+
         targetRotation = transform.localRotation;
         locationStartTime = Time.realtimeSinceStartup;
 
