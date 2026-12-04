@@ -16,15 +16,21 @@ using UnityEditor;
 
 /// <summary>
 /// Injects a SafeArea-aware "Back to menu" button overlay into every GeoGlowMain* AR scene at runtime
-/// without modifying any protected AR scene files.
+/// without modifying any protected AR scene files. Also lays out the GPS location text so it
+/// never overlaps the button.
 /// </summary>
 public static class BackToMenuInjector
 {
     private const string TargetScenePrefix = "GeoGlowMain";
     private const string HomeSceneName = "GeoGlowHome";
     private const string CanvasName = "BackToMenuCanvas";
+    private const string LocationTextName = "Text (GPSLocationText)";
     private const string BackSpritePath = "Assets/Menu/Sprites/icon_back.png";
     private const string RoundedSpritePath = "Assets/Menu/Sprites/rounded_32.png";
+
+    // Keep these in sync with LocationTextAnchor (buttonSize / margin).
+    private const float ButtonSize = 120f;
+    private const float ButtonMargin = 40f;
 
     private static bool initialized;
 
@@ -59,6 +65,18 @@ public static class BackToMenuInjector
 
         EnsureEventSystem();
         CreateBackToMenuCanvas();
+        AttachLocationLayout();
+    }
+
+    private static void AttachLocationLayout()
+    {
+        var textObj = GameObject.Find(LocationTextName);
+        if (textObj == null || textObj.GetComponent<LocationTextAnchor>() != null)
+            return;
+
+        var anchor = textObj.AddComponent<LocationTextAnchor>();
+        anchor.buttonSize = ButtonSize;
+        anchor.margin = ButtonMargin;
     }
 
     private static void EnsureEventSystem()
@@ -97,7 +115,7 @@ public static class BackToMenuInjector
         var safeRect = safeAreaObj.GetComponent<RectTransform>();
         ApplySafeArea(safeRect);
 
-        // Top-left thumb-friendly button (148x148 px, 40 px margins).
+        // Top-left back button (120x120 px, 40 px margins).
         var buttonObj = new GameObject("BackToMenuButton", typeof(RectTransform), typeof(Image), typeof(Button));
         buttonObj.transform.SetParent(safeAreaObj.transform, false);
 
@@ -105,8 +123,8 @@ public static class BackToMenuInjector
         buttonRect.anchorMin = new Vector2(0f, 1f);
         buttonRect.anchorMax = new Vector2(0f, 1f);
         buttonRect.pivot = new Vector2(0f, 1f);
-        buttonRect.anchoredPosition = new Vector2(40f, -40f);
-        buttonRect.sizeDelta = new Vector2(148f, 148f);
+        buttonRect.anchoredPosition = new Vector2(ButtonMargin, -ButtonMargin);
+        buttonRect.sizeDelta = new Vector2(ButtonSize, ButtonSize);
 
         Color tealBg = new Color(0.118f, 0.294f, 0.388f, 0.90f); // #1E4B63 @ 90%
         Color creamFg = new Color(0.984f, 0.957f, 0.918f, 1f);   // #FBF4EA
@@ -134,8 +152,8 @@ public static class BackToMenuInjector
         iconRect.anchorMin = new Vector2(0.5f, 0.5f);
         iconRect.anchorMax = new Vector2(0.5f, 0.5f);
         iconRect.pivot = new Vector2(0.5f, 0.5f);
-        iconRect.anchoredPosition = new Vector2(0f, 16f);
-        iconRect.sizeDelta = new Vector2(56f, 56f);
+        iconRect.anchoredPosition = new Vector2(0f, 14f);
+        iconRect.sizeDelta = new Vector2(48f, 48f);
 
         var iconImage = iconObj.GetComponent<Image>();
         iconImage.color = creamFg;
@@ -150,12 +168,12 @@ public static class BackToMenuInjector
         labelRect.anchorMin = new Vector2(0f, 0f);
         labelRect.anchorMax = new Vector2(1f, 0f);
         labelRect.pivot = new Vector2(0.5f, 0f);
-        labelRect.anchoredPosition = new Vector2(0f, 14f);
-        labelRect.sizeDelta = new Vector2(0f, 40f);
+        labelRect.anchoredPosition = new Vector2(0f, 10f);
+        labelRect.sizeDelta = new Vector2(0f, 36f);
 
         var label = labelObj.GetComponent<TextMeshProUGUI>();
         label.text = "Menu";
-        label.fontSize = 32f;
+        label.fontSize = 28f;
         label.color = creamFg;
         label.alignment = TextAlignmentOptions.Center;
         label.fontStyle = FontStyles.Bold;
