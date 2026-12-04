@@ -71,6 +71,7 @@ public sealed class AppMenuManager : MonoBehaviour
     private string pendingFavoriteBounceName;
     private const string FavoritesKey = "GeoGlow.Menu.Favorites";
     private const string RecentKey = "GeoGlow.Menu.Recent";
+    public static bool OpenDestinationsOnLoad;
 
     private void Awake()
     {
@@ -133,6 +134,12 @@ public sealed class AppMenuManager : MonoBehaviour
         AttachScalePress(startButton, 0.97f);
         StartCoroutine(AnimateHomeInSafely());
         RefreshList(true);
+
+        if (OpenDestinationsOnLoad)
+        {
+            OpenDestinationsOnLoad = false;
+            OpenDestinations();
+        }
     }
 
     private void ResolveOptionalSheetReferences()
