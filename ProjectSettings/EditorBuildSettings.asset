@@ -45,7 +45,9 @@ EditorBuildSettings:
     path: Assets/Scenes/GeoGlowMain 10.unity
     guid: f82a37584fd8bde41b894a1984f9891f
   m_configObjects:
+    UnityEditor.XR.ARCore.ARCoreSettings: {fileID: 11400000, guid: 1a05711581a09f84f9998d4e7e45bab5, type: 2}
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
+    com.unity.xr.arfoundation.simulation_settings: {fileID: 11400000, guid: c91a725f3798cbc468b57f3c482dc9ea, type: 2}
     com.unity.xr.management.loader_settings: {fileID: 11400000, guid: c4d0b459eb98d1c40b95f2e02d1986c2, type: 2}
     com.unity.xr.openxr.settings4: {fileID: 11400000, guid: 607c173c75a748e4097f2dea9e6193e4, type: 2}
   m_UseUCBPForAssetBundles: 0
