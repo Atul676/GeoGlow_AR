@@ -1,44 +1,31 @@
+using GeoGlow.AR;
 using UnityEngine;
 using UnityEngine.UI;
-using UnityEngine.Android;
 
-public class CameraFeed : MonoBehaviour
+/// <summary>
+/// Legacy camera preview element from the pre-AR scenes. It now delegates to <see cref="CameraFallbackFeed"/>
+/// so there is exactly one camera owner and exactly one place that releases the device camera.
+///
+/// Kept as a shim so the existing GeoGlowMain* scenes lose their component reference instead of failing to
+/// load. New scenes use the AR camera; this only runs when AR is not available.
+/// </summary>
+[RequireComponent(typeof(RawImage))]
+public sealed class CameraFeed : MonoBehaviour
 {
-    WebCamTexture cam;
-    RawImage img;
+    private CameraFallbackFeed feed;
 
-    void Start()
+    private void Awake()
     {
-        img = GetComponent<RawImage>();
-        if (!Permission.HasUserAuthorizedPermission(Permission.Camera))
-            Permission.RequestUserPermission(Permission.Camera);
+        feed = GetComponent<CameraFallbackFeed>();
+        if (feed == null)
+            feed = gameObject.AddComponent<CameraFallbackFeed>();
+
+        feed.enabled = !ArAvailability.IsRunning();
     }
 
-    void Update()
+    private void OnEnable()
     {
-        if (cam == null)
-        {
-            if (!Permission.HasUserAuthorizedPermission(Permission.Camera)) return;
-            foreach (WebCamDevice d in WebCamTexture.devices)
-                if (!d.isFrontFacing) cam = new WebCamTexture(d.name);
-            if (cam == null) return;
-            img.texture = cam;
-            cam.Play();
-        }
-
-        if (cam.width < 100) return;
-
-        RectTransform rt = img.rectTransform;
-        RectTransform canvas = (RectTransform)rt.parent;
-        bool turned = cam.videoRotationAngle % 180 != 0;
-        float w = turned ? cam.height : cam.width;
-        float h = turned ? cam.width : cam.height;
-        float s = Mathf.Max(canvas.rect.width / w, canvas.rect.height / h);
-
-        rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
-        rt.anchoredPosition = Vector2.zero;
-        rt.sizeDelta = new Vector2(cam.width * s, cam.height * s);
-        rt.localEulerAngles = new Vector3(0, 0, -cam.videoRotationAngle);
-        img.uvRect = cam.videoVerticallyMirrored ? new Rect(0, 1, 1, -1) : new Rect(0, 0, 1, 1);
+        if (feed != null)
+            feed.enabled = !ArAvailability.IsRunning();
     }
 }

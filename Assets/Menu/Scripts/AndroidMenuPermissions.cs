@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 
@@ -6,7 +5,10 @@ using UnityEngine;
 using UnityEngine.Android;
 #endif
 
-/// <summary>Requests the permissions the AR navigator needs when its home screen opens.</summary>
+/// <summary>
+/// Shows the access note on the home screen. The actual permission request is owned by the AR scene's
+/// <c>ArPermissionGate</c>; this only reports state so the home screen never races a second dialog.
+/// </summary>
 public sealed class AndroidMenuPermissions : MonoBehaviour
 {
     [SerializeField] private TMP_Text statusText;
@@ -23,36 +25,25 @@ public sealed class AndroidMenuPermissions : MonoBehaviour
         if (statusText == null)
             Debug.LogError("GeoGlow menu permissions: the home access note reference is missing.", this);
 
-#if UNITY_ANDROID && !UNITY_EDITOR
-        RequestMissingPermissions();
         RefreshLocationMessage();
-#else
-        if (statusText != null) statusText.text = DefaultMessage;
-#endif
     }
 
-#if UNITY_ANDROID && !UNITY_EDITOR
-    private void RequestMissingPermissions()
-    {
-        List<string> requested = new List<string>();
-        if (!Permission.HasUserAuthorizedPermission(Permission.Camera))
-            requested.Add(Permission.Camera);
-        if (!Permission.HasUserAuthorizedPermission(Permission.CoarseLocation))
-            requested.Add(Permission.CoarseLocation);
-        if (!Permission.HasUserAuthorizedPermission(Permission.FineLocation))
-            requested.Add(Permission.FineLocation);
-
-        if (requested.Count > 0) Permission.RequestUserPermissions(requested.ToArray());
-    }
+    private float nextRefreshTime;
 
     private void Update()
     {
+        // Poll on an interval instead of every frame: these calls cross into Java and are not free.
+        if (Time.unscaledTime < nextRefreshTime)
+            return;
+
+        nextRefreshTime = Time.unscaledTime + 1f;
         RefreshLocationMessage();
     }
 
     private void OnApplicationFocus(bool hasFocus)
     {
-        if (hasFocus) RefreshLocationMessage();
+        if (hasFocus)
+            RefreshLocationMessage();
     }
 
     private void RefreshLocationMessage()
@@ -61,11 +52,12 @@ public sealed class AndroidMenuPermissions : MonoBehaviour
 
         if (!Input.location.isEnabledByUser)
             statusText.text = LocationOffMessage;
+#if UNITY_ANDROID && !UNITY_EDITOR
         else if (!Permission.HasUserAuthorizedPermission(Permission.FineLocation) &&
                  !Permission.HasUserAuthorizedPermission(Permission.CoarseLocation))
             statusText.text = "Allow Location access on your phone to use navigation.";
+#endif
         else
             statusText.text = DefaultMessage;
     }
-#endif
 }

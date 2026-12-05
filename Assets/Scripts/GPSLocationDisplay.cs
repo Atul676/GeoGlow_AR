@@ -1,54 +1,80 @@
+using GeoGlow.Navigation;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-public class GPSLocationDisplay : MonoBehaviour
+/// <summary>
+/// Legacy compass and GPS readout from the pre-AR scenes. It no longer owns the sensors: it reads them from
+/// <see cref="NavigationSession"/> so the compass and location service are started once, configured once and
+/// stopped once.
+///
+/// Assign <see cref="gpsText"/> for the legacy <see cref="Text"/> field, or drop a TMP component in
+/// <see cref="tmpText"/>; TMP wins when both are set.
+///
+/// When a legacy <see cref="GpsDestinationArrow"/> in the same scene already drives the same text
+/// component this script stays quiet, so the two never overwrite each other every frame.
+/// </summary>
+public sealed class GPSLocationDisplay : MonoBehaviour
 {
+    [Tooltip("Legacy uGUI text field used by the older scenes.")]
     public Text gpsText;
-    public Transform compassDial;
-    [Range(1f, 25f)] public float smoothingSpeed = 10f;
-    
-    // Define 'smoothHeading' here so it exists in context
-    float smoothHeading;
 
-    void Start()
+    [Tooltip("Preferred text component for new scenes.")]
+    public TMP_Text tmpText;
+
+    [Tooltip("Optional dial that turns with the compass.")]
+    public Transform compassDial;
+
+    [Range(1f, 25f)] public float smoothingSpeed = 10f;
+
+    private float smoothHeading;
+    private bool ownsText = true;
+
+    private void Start()
     {
-        Input.compass.enabled = true;
-        if (!Input.location.isEnabledByUser)
+        if (tmpText == null)
+            tmpText = GetComponent<TMP_Text>();
+
+        // Legacy scenes pair this readout with GpsDestinationArrow writing to the same Text.
+        var legacyArrow = FindFirstObjectByType<GpsDestinationArrow>();
+        if (legacyArrow != null && legacyArrow.destinationUiText != null &&
+            (legacyArrow.destinationUiText == gpsText || legacyArrow.destinationUiText == tmpText))
         {
-            Debug.LogWarning("Location service is not enabled on this device.");
-        }
-        else if (Input.location.status == LocationServiceStatus.Stopped)
-        {
-            Input.location.Start(5f, 1f);
+            ownsText = false;
         }
     }
 
-    void Update()
+    private void Update()
     {
-        // Smooth compass rotation (using -smoothHeading to fix East/West reversal)
-        float heading = Input.compass.trueHeading >= 0 ? Input.compass.trueHeading : Input.compass.magneticHeading;
-        smoothHeading = Mathf.LerpAngle(smoothHeading, heading, smoothingSpeed * Time.deltaTime);
-        
+        NavigationSession session = NavigationSession.Instance;
+        if (session == null)
+            return;
+
+        float heading = session.HasCompass ? session.CompassYaw : smoothHeading;
+        smoothHeading = Mathf.LerpAngle(smoothHeading, heading, Mathf.Clamp01(smoothingSpeed * Time.deltaTime));
+
         if (compassDial != null)
-        {
-            compassDial.localRotation = Quaternion.Euler(0, 0, smoothHeading);
-        }
+            compassDial.localRotation = Quaternion.Euler(0f, 0f, smoothHeading);
 
-        // Location text display
-        string place = "Waiting for GPS...";
-        if (Input.location.status == LocationServiceStatus.Running)
-        {
-            LocationInfo location = Input.location.lastData;
-            place = $"{location.latitude:F6}, {location.longitude:F6} (±{location.horizontalAccuracy:F0}m)";
-        }
-        else
-        {
-            place = $"GPS Status: {Input.location.status}";
-        }
+        if (!ownsText)
+            return;
 
-        if (gpsText != null)
-        {
-            gpsText.text = $"Location: {place}\nHeading: {(int)heading}°";
-        }
+        string text = BuildText(session);
+        if (tmpText != null) tmpText.text = text;
+        if (gpsText != null) gpsText.text = text;
+    }
+
+    private static string BuildText(NavigationSession session)
+    {
+        string heading = session.HasCompass
+            ? Mathf.RoundToInt(session.CompassYaw) + "\u00b0"
+            : "unavailable";
+
+        if (!session.HasLocationFix)
+            return "Location: waiting for GPS\nHeading: " + heading;
+
+        return "Location: " + session.Fix.Latitude.ToString("F6") + ", " +
+               session.Fix.Longitude.ToString("F6") + " (\u00b1" +
+               Mathf.RoundToInt(session.AccuracyMeters) + "m)\nHeading: " + heading;
     }
 }

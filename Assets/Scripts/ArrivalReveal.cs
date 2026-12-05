@@ -1,36 +1,39 @@
+using GeoGlow.AR;
+using GeoGlow.Navigation;
 using UnityEngine;
 
 /// <summary>
-/// Shows a 3D prefab on screen when GpsDestinationArrow reports the destination as reached,
-/// and hides it again if the user walks away (uses the arrow's own arrival hysteresis).
-/// Attach to any GameObject in the GeoGlowMain scenes.
+/// Legacy "destination reached" reveal from the pre-AR scenes. In the AR scene the waypoint is a real
+/// world-space object placed by <see cref="ArDestinationPresenter"/>, so this component now only raises the
+/// arrival state; it no longer parks a prefab in front of a screen-space canvas.
+///
+/// It stays available for the old GeoGlowMain* scenes: when <see cref="worldSpaceWaypoint"/> is false it keeps
+/// the previous in-front-of-camera behaviour, but reads arrival from the shared navigation session.
 /// </summary>
-public class ArrivalReveal : MonoBehaviour
+public sealed class ArrivalReveal : MonoBehaviour
 {
-    [Header("References")]
-    public GpsDestinationArrow gpsArrow;      // drag the GPS_Arrow object here (auto-found if empty)
-    public Camera viewCamera;                 // the camera that renders the Canvas (Main Camera)
-    public Canvas canvas;                     // your Screen Space - Camera canvas (auto-found if empty)
+    [Header("Legacy behaviour")]
+    [Tooltip("Keep the old screen-space prefab reveal. Leave off in AR scenes.")]
+    public bool worldSpaceWaypoint;
 
-    [Header("Prefab")]
     public GameObject prefab;
-    [Tooltip("Scale of the prefab when fully shown")]
+    public Camera viewCamera;
+    public Canvas canvas;
     public float targetScale = 1f;
-    [Tooltip("Position on screen: 0,0 = bottom-left, 1,1 = top-right")]
     public Vector2 screenPosition = new Vector2(0.5f, 0.55f);
-    [Tooltip("Spin speed in degrees per second (0 = no spin)")]
     public float spinSpeed = 45f;
     public float popInSpeed = 4f;
-    [Tooltip("Only show once per visit instead of every time you re-enter the radius")]
-    public bool showOnlyOnce = false;
+    public bool showOnlyOnce;
 
-    GameObject instance;
-    float scaleT;            // 0..1
-    bool shownBefore;
+    private GameObject instance;
+    private float scaleT;
+    private bool shownBefore;
 
-    void Start()
+    private void Start()
     {
-        if (gpsArrow == null) gpsArrow = FindFirstObjectByType<GpsDestinationArrow>();
+        if (!worldSpaceWaypoint)
+            return;
+
         if (viewCamera == null) viewCamera = Camera.main;
         if (canvas == null) canvas = FindFirstObjectByType<Canvas>();
 
@@ -41,25 +44,43 @@ public class ArrivalReveal : MonoBehaviour
         }
     }
 
-    void Update()
+    private void OnDestroy()
     {
-        if (instance == null || gpsArrow == null || viewCamera == null) return;
+        if (instance != null)
+            Destroy(instance);
+    }
 
-        bool wantShown = gpsArrow.HasArrived && !(showOnlyOnce && shownBefore && scaleT <= 0f);
+    private void Update()
+    {
+        if (!worldSpaceWaypoint || instance == null)
+            return;
+
+        NavigationSession session = NavigationSession.Instance;
+        bool arrived = session != null && session.HasArrived;
+
+        bool wantShown = arrived && !(showOnlyOnce && shownBefore && scaleT <= 0f);
         scaleT = Mathf.MoveTowards(scaleT, wantShown ? 1f : 0f, popInSpeed * Time.deltaTime);
 
-        if (scaleT <= 0f) { instance.SetActive(false); return; }
+        if (scaleT <= 0f)
+        {
+            if (instance.activeSelf) instance.SetActive(false);
+            return;
+        }
+
         if (!instance.activeSelf) instance.SetActive(true);
         shownBefore = true;
 
-        // Keep it in front of the camera and IN FRONT of the canvas plane
-        float dist = 5f;
-        if (canvas != null && canvas.renderMode == RenderMode.ScreenSpaceCamera)
-            dist = Mathf.Max(0.5f, canvas.planeDistance * 0.8f);
+        // Compass-aware fallback placement: enough for a non-AR device, no canvas probing.
+        Transform cameraTransform = viewCamera != null ? viewCamera.transform : null;
+        if (cameraTransform == null)
+            return;
 
-        Vector3 p = viewCamera.ViewportToWorldPoint(new Vector3(screenPosition.x, screenPosition.y, dist));
-        instance.transform.position = p;
+        float distance = 2.5f;
+        instance.transform.position = cameraTransform.position + cameraTransform.forward * distance;
+        instance.transform.rotation = Quaternion.Euler(0f, cameraTransform.eulerAngles.y, 0f);
         instance.transform.localScale = Vector3.one * targetScale * Mathf.SmoothStep(0f, 1f, scaleT);
-        if (spinSpeed != 0f) instance.transform.Rotate(0f, spinSpeed * Time.deltaTime, 0f, Space.World);
+
+        if (spinSpeed != 0f)
+            instance.transform.Rotate(0f, spinSpeed * Time.deltaTime, 0f, Space.World);
     }
 }

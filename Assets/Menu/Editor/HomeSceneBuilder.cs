@@ -17,9 +17,20 @@ public static class HomeSceneBuilder
     private const string PrefabFolder = "Assets/Menu/Prefabs";
     private const string FontPath = "Assets/TextMesh Pro/Resources/Fonts & Materials/LiberationSans SDF.asset";
 
-    [MenuItem("GeoGlow/Build Home Scene")]
+    [MenuItem("GeoGlow/Build Home Scene", priority = 10)]
     public static void Build()
     {
+        // Building replaces Assets/Scenes/GeoGlowHome.unity wholesale, so make that explicit.
+        if (AssetDatabase.LoadAssetAtPath<SceneAsset>(ScenePath) != null &&
+            !EditorUtility.DisplayDialog(
+                "Rebuild home scene?",
+                "This regenerates " + ScenePath + " and overwrites manual edits to it.\n\nContinue?",
+                "Rebuild",
+                "Cancel"))
+        {
+            return;
+        }
+
         EnsureFolders();
         GenerateSprites();
         ConfigurePhoto();
@@ -36,7 +47,7 @@ public static class HomeSceneBuilder
         if (photo == null) throw new FileNotFoundException("Add campus_bg.png to Assets/Menu/Sprites.");
 
         CreateCardPrefab(font, rounded20, circle);
-        DestinationCard cardPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabFolder + "/DestinationCard.prefab").GetComponent<DestinationCard>();
+        DestinationCard cardPrefab = LoadCardPrefab();
 
         Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         BuildCanvas(scene, font, photo, fade, rounded40, rounded24, rounded20, circle, cardPrefab);
@@ -103,7 +114,9 @@ public static class HomeSceneBuilder
         TMP_FontAsset font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(FontPath);
         if (font == null) throw new InvalidOperationException("TextMesh Pro Essentials are missing.");
         GameObject prefab = CreateCardPrefab(font, LoadSprite("rounded_20.png"), LoadSprite("badge_circle.png"));
-        DestinationCard prefabCard = prefab.GetComponent<DestinationCard>();
+        DestinationCard prefabCard = prefab != null ? prefab.GetComponent<DestinationCard>() : null;
+        if (prefabCard == null)
+            throw new InvalidOperationException("DestinationCard prefab could not be created or loaded.");
 
         Scene scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
         AppMenuManager manager = UnityEngine.Object.FindFirstObjectByType<AppMenuManager>();
@@ -182,6 +195,21 @@ public static class HomeSceneBuilder
             string parent = Path.GetDirectoryName(path).Replace('\\', '/');
             AssetDatabase.CreateFolder(parent, Path.GetFileName(path));
         }
+    }
+
+    /// <summary>Loads the card prefab with a clear error instead of a NullReferenceException.</summary>
+    private static DestinationCard LoadCardPrefab()
+    {
+        string path = PrefabFolder + "/DestinationCard.prefab";
+        var asset = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+        if (asset == null)
+            throw new FileNotFoundException("DestinationCard prefab is missing. Run GeoGlow/Repair Home Menu to regenerate it.", path);
+
+        DestinationCard card = asset.GetComponent<DestinationCard>();
+        if (card == null)
+            throw new InvalidOperationException("DestinationCard prefab has no DestinationCard component.");
+
+        return card;
     }
 
     private static void ConfigurePhoto()

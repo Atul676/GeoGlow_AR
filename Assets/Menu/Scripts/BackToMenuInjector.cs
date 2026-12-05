@@ -23,6 +23,7 @@ public static class BackToMenuInjector
 {
     private const string TargetScenePrefix = "GeoGlowMain";
     private const string HomeSceneName = "GeoGlowHome";
+    private const string GeneratedArSceneName = "GeoGlowAR";
     private const string CanvasName = "BackToMenuCanvas";
     private const string LocationTextName = "Text (GPSLocationText)";
     private const string BackSpritePath = "Assets/Menu/Sprites/icon_back.png";
@@ -55,6 +56,11 @@ public static class BackToMenuInjector
     private static void TryInjectForScene(Scene scene)
     {
         if (!scene.IsValid() || string.IsNullOrEmpty(scene.name))
+            return;
+
+        // The generated AR scene carries its own HUD, safe area and menu button; injecting a second overlay
+        // there would stack two buttons and two EventSystems.
+        if (scene.name == GeneratedArSceneName)
             return;
 
         if (!scene.name.StartsWith(TargetScenePrefix))

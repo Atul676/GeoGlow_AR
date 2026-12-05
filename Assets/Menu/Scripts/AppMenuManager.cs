@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using GeoGlow.Navigation;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -60,7 +61,6 @@ public sealed class AppMenuManager : MonoBehaviour
     private bool sheetOpen;
     private bool startVisible;
     private bool hasLoggedInitialCardCount;
-    private Vector2[] homeFinalPositions;
     private ScrollRect chipsScroll;
     private CanvasGroup listCanvasGroup;
     private CanvasGroup startButtonCanvasGroup;
@@ -68,14 +68,19 @@ public sealed class AppMenuManager : MonoBehaviour
     private Coroutine cardEntranceRoutine;
     private Coroutine listFadeRoutine;
     private Coroutine startBarRoutine;
+    private Coroutine searchDebounceRoutine;
     private string pendingFavoriteBounceName;
     private const string FavoritesKey = "GeoGlow.Menu.Favorites";
     private const string RecentKey = "GeoGlow.Menu.Recent";
+    private const string NavigationTargetKey = "GeoGlow.Navigation.Target";
+    private static readonly string ArSceneName = "GeoGlowAR";
+    private const string ReopenDestinationsKey = "GeoGlow.Menu.OpenDestinationsOnLoad";
+
+    /// <summary>Set by the AR scene's back button, which cannot reference this assembly directly.</summary>
     public static bool OpenDestinationsOnLoad;
 
     private void Awake()
     {
-        CaptureHomePositions();
         // Establish the fully visible layout before any optional animation runs.
         if (homePanel != null) homePanel.SetActive(true);
         if (destinationsSheet != null)
@@ -135,7 +140,14 @@ public sealed class AppMenuManager : MonoBehaviour
         StartCoroutine(AnimateHomeInSafely());
         RefreshList(true);
 
-        if (OpenDestinationsOnLoad)
+        bool reopen = OpenDestinationsOnLoad || PlayerPrefs.GetInt(ReopenDestinationsKey, 0) == 1;
+        if (PlayerPrefs.GetInt(ReopenDestinationsKey, 0) == 1)
+        {
+            PlayerPrefs.DeleteKey(ReopenDestinationsKey);
+            PlayerPrefs.Save();
+        }
+
+        if (reopen)
         {
             OpenDestinationsOnLoad = false;
             OpenDestinations();
@@ -258,11 +270,6 @@ public sealed class AppMenuManager : MonoBehaviour
             RectTransform hc = homePanel.transform.Find("HomeContent") as RectTransform;
             if (hc != null) LayoutRebuilder.MarkLayoutForRebuild(hc);
         }
-    }
-
-    private void CaptureHomePositions()
-    {
-        // VerticalLayoutGroup on HomeContent owns child positions; do not cache or overwrite them.
     }
 
     private void SetFinalStartBarState(bool visible)
@@ -486,6 +493,31 @@ public sealed class AppMenuManager : MonoBehaviour
     private void OnSearchChanged(string _)
     {
         UpdateSearchClearButton();
+        ScheduleSearchRefresh();
+    }
+
+    /// <summary>
+    /// Coalesces keystrokes into one list rebuild. Rebuilding on every character destroyed and
+    /// re-instantiated the whole card list, which stuttered on mid-range phones.
+    /// </summary>
+    private void ScheduleSearchRefresh()
+    {
+        if (searchDebounceRoutine != null)
+            StopCoroutine(searchDebounceRoutine);
+        searchDebounceRoutine = StartCoroutine(SearchRefreshAfterDelay());
+    }
+
+    private IEnumerator SearchRefreshAfterDelay()
+    {
+        const float delay = 0.15f;
+        float elapsed = 0f;
+        while (elapsed < delay)
+        {
+            elapsed += Time.unscaledDeltaTime;
+            yield return null;
+        }
+
+        searchDebounceRoutine = null;
         RefreshList(false, true);
     }
     private void OnSearchSelected(string _) => SetSearchFocus(true);
@@ -493,6 +525,11 @@ public sealed class AppMenuManager : MonoBehaviour
 
     private void StopListAnimations()
     {
+        if (searchDebounceRoutine != null)
+        {
+            StopCoroutine(searchDebounceRoutine);
+            searchDebounceRoutine = null;
+        }
         if (cardEntranceRoutine != null)
         {
             StopCoroutine(cardEntranceRoutine);
@@ -552,11 +589,15 @@ public sealed class AppMenuManager : MonoBehaviour
             if (!string.IsNullOrEmpty(query) && (string.IsNullOrEmpty(d.name) || d.name.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0)) continue;
             matchingCache.Add(d);
         }
+        // Snapshot the stored preference once per rebuild instead of re-reading and re-splitting
+        // PlayerPrefs inside the comparison, which used to run O(n log n) times per keystroke.
+        var favorites = GetFavorites();
+        var recent = GetRecent();
         matchingCache.Sort((a, b) =>
         {
-            int favCmp = IsFavorite(b.name).CompareTo(IsFavorite(a.name));
+            int favCmp = favorites.Contains(b.name).CompareTo(favorites.Contains(a.name));
             if (favCmp != 0) return favCmp;
-            return RecentIndex(a.name).CompareTo(RecentIndex(b.name));
+            return RecentRank(recent, a.name).CompareTo(RecentRank(recent, b.name));
         });
 
         if (destinationCountText != null)
@@ -606,9 +647,9 @@ public sealed class AppMenuManager : MonoBehaviour
         }
     }
 
-    private int RecentIndex(string name)
+    private static int RecentRank(List<string> recent, string name)
     {
-        int index = GetRecent().IndexOf(name);
+        int index = recent.IndexOf(name);
         return index < 0 ? int.MaxValue : index;
     }
 
@@ -792,7 +833,8 @@ public sealed class AppMenuManager : MonoBehaviour
         HashSet<string> favorites = GetFavorites();
         bool added = favorites.Add(card.Destination.name);
         if (!added) favorites.Remove(card.Destination.name);
-        PlayerPrefs.SetString(FavoritesKey, string.Join("|", favorites));
+        PlayerPrefs.SetString(FavoritesKey, string.Join("|", favorites.OrderBy(s => s, StringComparer.Ordinal)));
+        PlayerPrefs.Save();
         pendingFavoriteBounceName = added ? card.Destination.name : null;
         RefreshList(false, false);
     }
@@ -804,14 +846,43 @@ public sealed class AppMenuManager : MonoBehaviour
             SetMessage("Choose a destination first.");
             return;
         }
-        if (string.IsNullOrWhiteSpace(selectedDestination.sceneName) || !Application.CanStreamedLevelBeLoaded(selectedDestination.sceneName))
+
+        // The AR scene resolves its target from this single atomic record, so the destination the user picked
+        // here is exactly the one the arrow points at.
+        NavigationTarget target = new NavigationTarget(
+            selectedDestination.name, selectedDestination.latitude, selectedDestination.longitude);
+        PlayerPrefs.SetString(NavigationTargetKey, NavigationSession.EncodeTarget(target));
+        PlayerPrefs.Save();
+
+        AddRecent(selectedDestination.name);
+        PlayerPrefs.Save();
+
+        // One AR scene serves every destination now. Legacy per-destination scenes are only used as a
+        // fallback for builds that still contain them.
+        string sceneName = ResolveNavigationScene();
+
+        if (string.IsNullOrWhiteSpace(sceneName))
+            sceneName = selectedDestination.sceneName;
+
+        if (string.IsNullOrWhiteSpace(sceneName) || !Application.CanStreamedLevelBeLoaded(sceneName))
         {
             SetMessage("Sorry, " + selectedDestination.name + " is not available in this build.");
             return;
         }
 
-        AddRecent(selectedDestination.name);
-        SceneManager.LoadScene(selectedDestination.sceneName);
+        SceneManager.LoadScene(sceneName);
+    }
+
+    /// <summary>
+    /// Prefers the single AR scene. Builds that predate it still contain the per-destination scenes, so the
+    /// catalogue's scene name stays as a fallback instead of dead-ending the user.
+    /// </summary>
+    private static string ResolveNavigationScene()
+    {
+        if (Application.CanStreamedLevelBeLoaded(ArSceneName))
+            return ArSceneName;
+
+        return null;
     }
 
     private void SetMessage(string message)
@@ -864,6 +935,7 @@ public sealed class AppMenuManager : MonoBehaviour
         recent.Insert(0, name);
         if (recent.Count > 4) recent.RemoveAt(recent.Count - 1);
         PlayerPrefs.SetString(RecentKey, string.Join("|", recent));
+        PlayerPrefs.Save();
     }
 
     private static void AttachScalePress(Button button, float pressedScale)
