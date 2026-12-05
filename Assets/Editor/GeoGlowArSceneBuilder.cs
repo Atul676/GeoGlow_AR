@@ -1,0 +1,396 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using GeoGlow.AR;
+using GeoGlow.Navigation;
+using TMPro;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem.UI;
+using UnityEngine.SceneManagement;
+using UnityEngine.UI;
+
+#if AR_AVAILABLE
+using UnityEngine.XR.ARFoundation;
+using UnityEngine.XR.Management;
+#endif
+
+namespace GeoGlow.EditorTools
+{
+    /// <summary>
+    /// Generates the single AR navigation scene from code, so the AR scene is reviewable in git instead of
+    /// being 11 hand-edited copies. Run "GeoGlow/Build AR Scene" after the AR packages finish resolving.
+    ///
+    /// The generated scene contains an XR Origin with AR session/plane/anchor managers, a screen-space HUD
+    /// canvas, the arrow, the waypoint presenter and the fallback camera feed.
+    /// </summary>
+    public static class GeoGlowArSceneBuilder
+    {
+        private const string ScenePath = "Assets/Scenes/GeoGlowAR.unity";
+        private const string ArrowPrefabPath = "Assets/Prefabs/GPS_Arrow_ProBuilder.prefab";
+        private const string WaypointPrefabPath = "Assets/Prefabs/Destination_WayPoint.prefab";
+        private const string HomeSceneName = "GeoGlowHome";
+
+        [MenuItem("GeoGlow/Build AR Scene", priority = 20)]
+        public static void BuildArScene()
+        {
+            if (SceneExists() && !EditorUtility.DisplayDialog(
+                    "Rebuild AR scene?",
+                    "This regenerates " + ScenePath + " and replaces any manual edits in it.\n\nContinue?",
+                    "Rebuild",
+                    "Cancel"))
+            {
+                return;
+            }
+
+            GameObject arrowPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(ArrowPrefabPath);
+            GameObject waypointPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(WaypointPrefabPath);
+            if (waypointPrefab == null)
+                throw new InvalidOperationException("Missing " + WaypointPrefabPath + ".");
+
+            if (arrowPrefab == null)
+                Debug.LogWarning("GeoGlow AR scene: " + ArrowPrefabPath +
+                                 " is missing; the HUD will build without a 3D arrow.");
+
+            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+            CreateLighting();
+            GameObject xrOrigin = CreateXrOrigin();
+            Camera arCamera = xrOrigin.GetComponentInChildren<Camera>();
+            CreateSessionSupport(xrOrigin, arCamera);
+            CreateHud(xrOrigin, arrowPrefab, waypointPrefab);
+            CreateEventSystem();
+            ConfigureBuildSettings();
+
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene, ScenePath);
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+
+            Debug.Log("GeoGlow AR scene built at " + ScenePath + ". Open it and press Play with XR Simulation enabled.");
+        }
+
+        [MenuItem("GeoGlow/AR Setup Report", priority = 21)]
+        public static void ReportSetup()
+        {
+            var report = new List<string>();
+
+#if AR_AVAILABLE
+            report.Add("AR Foundation assembly: FOUND");
+#else
+            report.Add("AR Foundation assembly: MISSING (enable or install com.unity.xr.arfoundation)");
+#endif
+
+            bool openXrLoader = AssetDatabase.FindAssets("t:XRLoader")
+                .Select(AssetDatabase.GUIDToAssetPath)
+                .Any(path => path.IndexOf("arcore", StringComparison.OrdinalIgnoreCase) >= 0);
+
+            report.Add(openXrLoader
+                ? "ARCore loader asset: FOUND"
+                : "ARCore loader asset: not found (Project Settings > XR Plug-in Management > Android > ARCore)");
+
+            bool rendererFeature = AssetDatabase.FindAssets("t:UniversalRendererData")
+                .Select(AssetDatabase.GUIDToAssetPath)
+                .Any(path => path.IndexOf("Mobile_Renderer", StringComparison.OrdinalIgnoreCase) >= 0);
+
+            report.Add(rendererFeature
+                ? "Mobile URP renderer: FOUND (add ARBackgroundRendererFeature to it)"
+                : "Mobile URP renderer: not found");
+
+            report.Add("AR scene exists: " + (SceneExists() ? "yes" : "no - run GeoGlow/Build AR Scene"));
+            report.Add("Android min SDK: " + PlayerSettings.Android.minSdkVersion);
+
+            Debug.Log("GeoGlow AR setup report:\n  " + string.Join("\n  ", report));
+        }
+
+        private static bool SceneExists()
+        {
+            return AssetDatabase.LoadAssetAtPath<SceneAsset>(ScenePath) != null;
+        }
+
+        private static void CreateLighting()
+        {
+            var lightObject = new GameObject("Directional Light");
+            lightObject.transform.SetPositionAndRotation(new Vector3(0f, 3f, 0f), Quaternion.Euler(50f, -30f, 0f));
+            Light light = lightObject.AddComponent<Light>();
+            light.type = LightType.Directional;
+            light.intensity = 1.1f;
+            light.color = new Color(1f, 0.97f, 0.92f);
+            light.shadows = LightShadows.Soft;
+
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Skybox;
+            RenderSettings.ambientIntensity = 1f;
+        }
+
+        private static GameObject CreateXrOrigin()
+        {
+            var origin = new GameObject("XR Origin");
+            origin.transform.position = Vector3.zero;
+
+            var cameraOffset = new GameObject("Camera Offset");
+            cameraOffset.transform.SetParent(origin.transform, false);
+            cameraOffset.transform.localPosition = Vector3.zero;
+
+            var cameraObject = new GameObject("AR Camera");
+            cameraObject.tag = "MainCamera";
+            cameraObject.transform.SetParent(cameraOffset.transform, false);
+
+            Camera camera = cameraObject.AddComponent<Camera>();
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = Color.black;
+            camera.nearClipPlane = 0.1f;
+            camera.farClipPlane = 1000f;
+            camera.fieldOfView = 60f;
+
+            cameraObject.AddComponent<AudioListener>();
+
+#if AR_AVAILABLE
+            origin.AddComponent<ARSessionOrigin>();
+
+            var session = origin.AddComponent<ARSession>();
+            session.requestedTrackingMode = TrackingMode.PositionAndRotation;
+
+            cameraObject.AddComponent<ARCameraManager>();
+            cameraObject.AddComponent<ARCameraBackground>();
+
+            var planeManager = origin.AddComponent<ARPlaneManager>();
+            planeManager.enabled = false;
+            origin.AddComponent<ARAnchorManager>();
+            origin.AddComponent<ARRaycastManager>();
+#endif
+
+            return origin;
+        }
+
+        private static void CreateSessionSupport(GameObject xrOrigin, Camera arCamera)
+        {
+            var systems = new GameObject("[AR Systems]");
+
+            var binding = systems.AddComponent<ArWorldBinding>();
+            SetPrivateReference(binding, "arCamera", arCamera != null ? arCamera.transform : null);
+
+            var session = systems.AddComponent<ArSessionController>();
+            systems.AddComponent<ArPermissionGate>();
+
+            var presenter = systems.AddComponent<ArDestinationPresenter>();
+            SetPrivateReference(presenter, "worldBinding", binding);
+        }
+
+        private static void CreateHud(GameObject xrOrigin, GameObject arrowPrefab, GameObject waypointPrefab)
+        {
+            var canvasObject = new GameObject("AR HUD Canvas", typeof(RectTransform));
+            var canvas = canvasObject.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 100;
+
+            var scaler = canvasObject.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1080f, 1920f);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+            scaler.matchWidthOrHeight = 0.5f;
+
+            canvasObject.AddComponent<GraphicRaycaster>();
+            canvasObject.AddComponent<SafeAreaFitter>();
+
+            Camera arCamera = xrOrigin.GetComponentInChildren<Camera>();
+
+            // Camera fallback preview sits at the very back of the canvas. It starts inactive: the session
+            // controller switches it on only when AR is unavailable, so the camera has exactly one owner.
+            var feedObject = new GameObject("Camera Feed Fallback", typeof(RectTransform), typeof(RawImage));
+            feedObject.transform.SetParent(canvasObject.transform, false);
+            feedObject.transform.SetAsFirstSibling();
+            var feedRect = feedObject.GetComponent<RectTransform>();
+            feedRect.anchorMin = Vector2.zero;
+            feedRect.anchorMax = Vector2.one;
+            feedRect.offsetMin = Vector2.zero;
+            feedRect.offsetMax = Vector2.zero;
+            var feed = feedObject.AddComponent<CameraFallbackFeed>();
+            SetPrivateReference(feed, "targetImage", feedObject.GetComponent<RawImage>());
+            feedObject.SetActive(false);
+
+            // The arrow is a 3D object, so it belongs under the AR camera. Anything parented to a
+            // ScreenSpaceOverlay canvas is skipped by the renderer entirely.
+            var arrowAnchorObject = new GameObject("Arrow Anchor");
+            Transform arrowAnchor = arrowAnchorObject.transform;
+            if (arCamera != null)
+                arrowAnchor.SetParent(arCamera.transform, false);
+            else
+                arrowAnchor.SetParent(canvasObject.transform, false);
+
+            if (arrowPrefab != null)
+            {
+                GameObject arrow = (GameObject)PrefabUtility.InstantiatePrefab(arrowPrefab);
+                arrow.name = "GPS Arrow";
+                arrow.transform.SetParent(arrowAnchor, false);
+
+                // The prefab still carries the pre-AR arrow driver. In the AR scene the presenter owns the
+                // arrow, so two scripts would fight over the same transform.
+                GpsDestinationArrow legacyArrow = arrow.GetComponent<GpsDestinationArrow>();
+                if (legacyArrow != null)
+                    UnityEngine.Object.DestroyImmediate(legacyArrow, true);
+            }
+
+            var hud = canvasObject.AddComponent<ArNavigationHud>();
+            TMP_Text status = CreateText(canvasObject.transform, "Status Text", new Vector2(0.06f, 0.78f), new Vector2(0.94f, 0.94f), 44f);
+            TMP_Text detail = CreateText(canvasObject.transform, "Detail Text", new Vector2(0.06f, 0.72f), new Vector2(0.94f, 0.78f), 30f);
+            SetPrivateReference(hud, "statusText", status);
+            SetPrivateReference(hud, "detailText", detail);
+
+            var unsupported = CreatePanel(canvasObject.transform, "AR Unsupported Panel",
+                "AR is not available on this device.\nCamera preview and compass navigation stay active.");
+
+            var controller = FindInScene<ArSessionController>();
+            if (controller != null)
+            {
+                SetPrivateReference(controller, "unsupportedPanel", unsupported);
+                SetPrivateReference(controller, "fallbackFeedRoot", feedObject);
+                SetPrivateReference(hud, "sessionController", controller);
+            }
+
+            // Hook the presenter up to the arrow and the waypoint prefab.
+            var presenter = FindInScene<ArDestinationPresenter>();
+            if (presenter == null)
+            {
+                Debug.LogError("GeoGlow AR scene: ArDestinationPresenter was not created before the HUD.");
+            }
+            else
+            {
+                SetPrivateReference(presenter, "arrowAnchor", arrowAnchor);
+                SetPrivateReference(presenter, "arrowVisual", arrowAnchor.childCount > 0 ? arrowAnchor.GetChild(0) : null);
+                SetPrivateReference(presenter, "waypointPrefab", waypointPrefab);
+            }
+
+            // Back to menu. Uses the AR assembly's own button so this scene does not depend on the legacy
+            // runtime injector, which lives in the default assembly.
+            var backButton = CreateButton(canvasObject.transform, "Back To Menu",
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(40f, -40f), new Vector2(180f, 120f), "Menu");
+            var menuButton = canvasObject.AddComponent<ArMenuButton>();
+            canvasObject.AddComponent<ArSceneBackHandler>();
+            backButton.onClick.AddListener(menuButton.ReturnToMenu);
+
+            if (arCamera == null)
+                Debug.LogWarning("GeoGlow AR scene: no AR camera found while wiring the HUD.");
+        }
+
+        private static TMP_Text CreateText(Transform parent, string name, Vector2 anchorMin, Vector2 anchorMax, float size)
+        {
+            var textObject = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI));
+            textObject.transform.SetParent(parent, false);
+
+            var rect = textObject.GetComponent<RectTransform>();
+            rect.anchorMin = anchorMin;
+            rect.anchorMax = anchorMax;
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = Vector2.zero;
+
+            var text = textObject.GetComponent<TextMeshProUGUI>();
+            text.fontSize = size;
+            text.alignment = TextAlignmentOptions.TopLeft;
+            text.raycastTarget = false;
+            text.text = name;
+            return text;
+        }
+
+        private static GameObject CreatePanel(Transform parent, string name, string message)
+        {
+            var panel = new GameObject(name, typeof(RectTransform), typeof(Image));
+            panel.transform.SetParent(parent, false);
+
+            var rect = panel.GetComponent<RectTransform>();
+            rect.anchorMin = new Vector2(0.08f, 0.35f);
+            rect.anchorMax = new Vector2(0.92f, 0.65f);
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = Vector2.zero;
+
+            var image = panel.GetComponent<Image>();
+            image.color = new Color(0.02f, 0.06f, 0.09f, 0.88f);
+
+            TMP_Text text = CreateText(panel.transform, "Message", new Vector2(0.06f, 0.2f), new Vector2(0.94f, 0.8f), 38f);
+            text.text = message;
+            text.alignment = TextAlignmentOptions.Center;
+
+            panel.SetActive(false);
+            return panel;
+        }
+
+        private static Button CreateButton(Transform parent, string name, Vector2 anchorMin, Vector2 anchorMax,
+            Vector2 position, Vector2 size, string label)
+        {
+            var buttonObject = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
+            buttonObject.transform.SetParent(parent, false);
+
+            var rect = buttonObject.GetComponent<RectTransform>();
+            rect.anchorMin = anchorMin;
+            rect.anchorMax = anchorMax;
+            rect.pivot = new Vector2(0f, 1f);
+            rect.anchoredPosition = position;
+            rect.sizeDelta = size;
+
+            var image = buttonObject.GetComponent<Image>();
+            image.color = new Color(0.118f, 0.294f, 0.388f, 0.9f);
+
+            var button = buttonObject.GetComponent<Button>();
+            button.targetGraphic = image;
+
+            TMP_Text text = CreateText(buttonObject.transform, "Label", Vector2.zero, Vector2.one, 34f);
+            text.text = label;
+            text.alignment = TextAlignmentOptions.Center;
+            return button;
+        }
+
+        private static void CreateEventSystem()
+        {
+            var eventSystemObject = new GameObject("EventSystem", typeof(EventSystem));
+            eventSystemObject.AddComponent<InputSystemUIInputModule>();
+        }
+
+        private static void ConfigureBuildSettings()
+        {
+            var scenes = EditorBuildSettings.scenes.ToList();
+            string guid = AssetDatabase.AssetPathToGUID(ScenePath);
+
+            if (string.IsNullOrEmpty(guid))
+                return;
+
+            int existing = scenes.FindIndex(entry => entry.path == ScenePath);
+            var entry = new EditorBuildSettingsScene(ScenePath, true);
+            if (existing >= 0)
+                scenes[existing] = entry;
+            else
+            {
+                int homeIndex = scenes.FindIndex(e => e.path.EndsWith("/" + HomeSceneName + ".unity"));
+                scenes.Insert(homeIndex >= 0 ? homeIndex + 1 : 0, entry);
+            }
+
+            EditorBuildSettings.scenes = scenes.ToArray();
+        }
+
+        private static T FindInScene<T>() where T : Component
+        {
+            return UnityEngine.Object.FindFirstObjectByType<T>();
+        }
+
+        /// <summary>
+        /// Assigns a private serialised field by name. Keeps the builder working against fields that are
+        /// deliberately not public, without widening the runtime API for the sake of an editor script.
+        /// </summary>
+        private static void SetPrivateReference(UnityEngine.Object target, string fieldName, UnityEngine.Object value)
+        {
+            if (target == null)
+                return;
+
+            var serialized = new SerializedObject(target);
+            SerializedProperty property = serialized.FindProperty(fieldName);
+            if (property == null)
+            {
+                Debug.LogWarning("GeoGlow AR scene builder: no field '" + fieldName + "' on " + target.GetType().Name);
+                return;
+            }
+
+            property.objectReferenceValue = value;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+        }
+    }
+}
