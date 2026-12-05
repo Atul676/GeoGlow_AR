@@ -9,9 +9,6 @@ EditorBuildSettings:
     path: Assets/Scenes/GeoGlowHome.unity
     guid: 1e6ac3561e3e5b644bddcefa4a004ad6
   - enabled: 1
-    path: Assets/Scenes/GeoGlowAR.unity
-    guid: 00000000000000000000000000000000
-  - enabled: 1
     path: Assets/Scenes/GeoGlowMain.unity
     guid: cb57f04d367f22f43809bff9a9217b26
   - enabled: 1

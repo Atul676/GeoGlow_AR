@@ -64,9 +64,15 @@ namespace GeoGlow.Tests
         [Test]
         public void ARScene_IsRegisteredInBuildSettings()
         {
+            // Only meaningful once the scene has been generated; asserting on a registration without an
+            // asset is exactly how the placeholder entry slipped through before.
+            if (!File.Exists(ArScenePath))
+                Assert.Ignore("GeoGlowAR.unity has not been generated yet. Run GeoGlow/Build AR Scene to create it.");
+
             bool present = EditorBuildSettings.scenes.Any(scene => scene.path == ArScenePath && scene.enabled);
             Assert.IsTrue(present,
-                "GeoGlowAR.unity is missing from Build Settings. Run GeoGlow/Build AR Scene, which registers it automatically.");
+                "GeoGlowAR.unity exists but is missing from Build Settings. Run GeoGlow/Build AR Scene, " +
+                "which registers it automatically, or GeoGlow/Build Scene List.");
         }
 
         [Test]
@@ -77,7 +83,24 @@ namespace GeoGlow.Tests
                 .Select(scene => scene.path)
                 .ToArray();
 
-            CollectionAssert.IsEmpty(missing, "Build settings reference scenes that do not exist.");
+            CollectionAssert.IsEmpty(missing,
+                "Build settings reference scenes that do not exist. A player built from this configuration " +
+                "would fail to start. Run GeoGlow/Build AR Scene to generate missing scenes.");
+        }
+
+        [Test]
+        public void EveryBuildScene_HasAResolvableGuid()
+        {
+            // A scene entry written by hand can carry an all-zero placeholder GUID. The build silently keeps
+            // the stale entry, so fail loudly here instead.
+            var unresolvable = EditorBuildSettings.scenes
+                .Where(scene => string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(scene.path)))
+                .Select(scene => scene.path)
+                .ToArray();
+
+            CollectionAssert.IsEmpty(unresolvable,
+                "These build scenes have no importable asset GUID, so they are not really registered " +
+                "(likely hand-edited or not yet generated).");
         }
 
         [Test]
