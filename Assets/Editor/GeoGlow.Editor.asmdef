@@ -9,7 +9,8 @@
         "Unity.XR.Management",
         "Unity.InputSystem",
         "Unity.TextMeshPro",
-        "UnityEngine.UI"
+        "UnityEngine.UI",
+        "Unity.XR.CoreUtils"
     ],
     "includePlatforms": [
         "Editor"
@@ -25,6 +26,11 @@
             "name": "com.unity.xr.arfoundation",
             "expression": "6.0.0",
             "define": "AR_AVAILABLE"
+        },
+        {
+            "name": "com.unity.xr.core-utils",
+            "expression": "2.0.0",
+            "define": "AR_ORIGIN_AVAILABLE"
         }
     ],
     "noEngineReferences": false

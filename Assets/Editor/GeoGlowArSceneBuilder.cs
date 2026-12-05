@@ -147,7 +147,14 @@ namespace GeoGlow.EditorTools
             cameraObject.AddComponent<AudioListener>();
 
 #if AR_AVAILABLE
+            // AR Foundation 6.x replaced ARSessionOrigin with XROrigin (shipped in Unity.XR.CoreUtils).
+#if AR_ORIGIN_AVAILABLE
+            var xrOrigin = origin.AddComponent<Unity.XR.CoreUtils.XROrigin>();
+            xrOrigin.CameraFloorOffsetObject = cameraOffset;
+            xrOrigin.Camera = camera;
+#else
             origin.AddComponent<ARSessionOrigin>();
+#endif
 
             var session = origin.AddComponent<ARSession>();
             session.requestedTrackingMode = TrackingMode.PositionAndRotation;
@@ -226,10 +233,16 @@ namespace GeoGlow.EditorTools
                 arrow.transform.SetParent(arrowAnchor, false);
 
                 // The prefab still carries the pre-AR arrow driver. In the AR scene the presenter owns the
-                // arrow, so two scripts would fight over the same transform.
-                GpsDestinationArrow legacyArrow = arrow.GetComponent<GpsDestinationArrow>();
-                if (legacyArrow != null)
-                    UnityEngine.Object.DestroyImmediate(legacyArrow, true);
+                // arrow, so two scripts would fight over the same transform. Removed by the parent class that
+                // the prefab actually resolves to, because GpsDestinationArrow lives in Assembly-CSharp and
+                // an assembly definition cannot reference it.
+                MonoBehaviour[] behaviours = arrow.GetComponents<MonoBehaviour>();
+                for (int i = behaviours.Length - 1; i >= 0; i--)
+                {
+                    MonoBehaviour behaviour = behaviours[i];
+                    if (behaviour != null && behaviour.GetType().Name == "GpsDestinationArrow")
+                        UnityEngine.Object.DestroyImmediate(behaviour, true);
+                }
             }
 
             var hud = canvasObject.AddComponent<ArNavigationHud>();
