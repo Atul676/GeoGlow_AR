@@ -1,0 +1,25 @@
+{
+    "name": "GeoGlow.Tests.EditMode",
+    "rootNamespace": "GeoGlow.Tests",
+    "references": [
+        "GeoGlow.Navigation.Runtime",
+        "GeoGlow.Editor",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
