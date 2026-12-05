@@ -138,7 +138,7 @@ namespace GeoGlow.EditorTools
         /// The XR settings Unity created for the Android build target, or null when XR Management has never
         /// been configured for Android.
         /// </summary>
-        private static XRGeneralSettings AndroidARSettings()
+        private static UnityEngine.XR.Management.XRGeneralSettings AndroidARSettings()
         {
             return UnityEditor.XR.Management.XRGeneralSettingsPerBuildTarget
                 .XRGeneralSettingsForBuildTarget(BuildTargetGroup.Android);
@@ -151,7 +151,7 @@ namespace GeoGlow.EditorTools
         /// </summary>
         private static bool AndroidARCoreEnabled()
         {
-            XRGeneralSettings android = AndroidARSettings();
+            UnityEngine.XR.Management.XRGeneralSettings android = AndroidARSettings();
             if (android == null || android.Manager == null)
                 return false;
 
@@ -166,7 +166,7 @@ namespace GeoGlow.EditorTools
         /// </summary>
         private static string AndroidLoaderSummary()
         {
-            XRGeneralSettings android = AndroidARSettings();
+            UnityEngine.XR.Management.XRGeneralSettings android = AndroidARSettings();
             if (android == null || android.Manager == null)
                 return "Android XR providers: MISSING - enable ARCore under XR Plug-in Management > Android";
 
@@ -268,12 +268,14 @@ namespace GeoGlow.EditorTools
         private static UnityEngine.InputSystem.InputActionProperty CreatePoseAction(
             string name, string controlType, string binding)
         {
-            // Same construction TrackedPoseDriver.Reset() uses, plus an explicit binding, so no .inputactions
-            // asset has to be shipped alongside the scene.
+            // Every argument is named so the call cannot silently bind to the wrong parameter, and the
+            // binding goes in through the constructor: AddBinding is an extension method on
+            // InputActionSetupExtensions, which this file does not import.
             var action = new UnityEngine.InputSystem.InputAction(
-                name, UnityEngine.InputSystem.InputActionType.Value, expectedControlType: controlType);
-
-            action.AddBinding(binding);
+                name: name,
+                type: UnityEngine.InputSystem.InputActionType.Value,
+                binding: binding,
+                expectedControlType: controlType);
 
             return new UnityEngine.InputSystem.InputActionProperty(action);
         }
