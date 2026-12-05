@@ -66,8 +66,10 @@ Assets/
 3. **Add the AR background renderer feature.** `Assets/Settings/Mobile_Renderer.asset` (the renderer
    used by the Mobile quality level, which is the Android default) needs **ARBackgroundRendererFeature**
    in its Renderer Features list. Without it the camera background renders black on device.
-4. **Build the AR scene.** `GeoGlow > Build AR Scene`. It writes `Assets/Scenes/GeoGlowAR.unity` and
-   registers it in Build Settings right after the home scene.
+4. **Build the AR scene.** `GeoGlow > Build AR Scene`. It writes `Assets/Scenes/GeoGlowAR.unity` **and**
+   registers it in Build Settings right after the home scene. Until you run this, the AR scene is absent
+   from Build Settings on purpose: a build entry pointing at a scene that does not exist would make the
+   player fail to start, so the EditMode tests assert that every registered build scene exists on disk.
 5. **Verify.** `GeoGlow > AR Setup Report` prints what is still missing.
 6. **Editor iteration.** Install `com.unity.xr.arfoundation` 6.3 and enable
    **XR Plug-in Management > Play Mode > XR Simulation** to walk around the campus virtually.
