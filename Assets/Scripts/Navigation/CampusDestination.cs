@@ -24,7 +24,9 @@ public sealed class CampusDestination
 
 public static class CampusDestinationCatalog
 {
-    // Coordinates and scene mapping are copied from the existing GeoGlow AR scenes.
+    // Single source of truth for every destination in the app: the home list, the filters, the search, the
+    // AR target and the waypoint all read from this array. sceneName is only used by the legacy
+    // per-destination scenes; the AR scene resolves the target from latitude/longitude.
     public static readonly CampusDestination[] All =
     {
         new CampusDestination("Main Auditorium", "Academic", "JP Auditorium", "GeoGlowMain 2", 12.752883240832475d, 80.20009857106929d),
