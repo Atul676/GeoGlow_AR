@@ -13,6 +13,24 @@ namespace GeoGlow.AR
     /// </summary>
     public static class ArAvailability
     {
+        /// <summary>
+        /// True when XR Management started a provider loader for this app. When this is false the build has
+        /// no AR provider configured at all (for example ARCore is missing from the Android loader list), so
+        /// every AR subsystem is absent rather than merely unavailable on the device.
+        /// </summary>
+        public static bool HasProviderLoader()
+        {
+#if !AR_AVAILABLE
+            return false;
+#else
+            UnityEngine.XR.Management.XRGeneralSettings settings = UnityEngine.XR.Management.XRGeneralSettings.Instance;
+            if (settings == null || settings.Manager == null)
+                return false;
+
+            return settings.Manager.activeLoader != null;
+#endif
+        }
+
         /// <summary>True when a provider plug-in and loader produced a session state machine.</summary>
         public static bool HasActiveSession()
         {
@@ -62,7 +80,25 @@ namespace GeoGlow.AR
 #if !AR_AVAILABLE
             return "AR Foundation is not installed in this project.";
 #else
-            return "AR session state: " + ARSession.state;
+            ARSessionState state = ARSession.state;
+
+            if (state == ARSessionState.Unsupported && !HasProviderLoader())
+            {
+                return "AR provider not loaded: no XR loader is configured for this build. " +
+                       "Open Project Settings > XR Plug-in Management > Android and enable ARCore.";
+            }
+
+            switch (state)
+            {
+                case ARSessionState.Unsupported:
+                    return "This device has no ARCore support, or Google Play Services for AR is missing.";
+                case ARSessionState.NeedsInstall:
+                    return "ARCore is supported but Google Play Services for AR needs installing.";
+                case ARSessionState.Installing:
+                    return "Installing Google Play Services for AR...";
+                default:
+                    return "AR session state: " + state;
+            }
 #endif
         }
     }

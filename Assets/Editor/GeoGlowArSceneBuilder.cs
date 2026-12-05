@@ -83,13 +83,18 @@ namespace GeoGlow.EditorTools
             report.Add("AR Foundation assembly: MISSING (enable or install com.unity.xr.arfoundation)");
 #endif
 
-            bool openXrLoader = AssetDatabase.FindAssets("t:XRLoader")
+            // Two separate questions: does the loader asset exist, and is it actually wired into the
+            // Android loader list? A loader asset that exists but is not assigned produces exactly the
+            // same dead build as a missing one, so report the assignment, not just the file.
+            bool loaderAsset = AssetDatabase.FindAssets("t:XRLoader")
                 .Select(AssetDatabase.GUIDToAssetPath)
                 .Any(path => path.IndexOf("arcore", StringComparison.OrdinalIgnoreCase) >= 0);
 
-            report.Add(openXrLoader
+            report.Add(loaderAsset
                 ? "ARCore loader asset: FOUND"
-                : "ARCore loader asset: not found (Project Settings > XR Plug-in Management > Android > ARCore)");
+                : "ARCore loader asset: MISSING (re-enable ARCore under XR Plug-in Management > Android)");
+
+            report.Add(AndroidLoaderSummary());
 
             bool rendererFeature = AssetDatabase.FindAssets("t:UniversalRendererData")
                 .Select(AssetDatabase.GUIDToAssetPath)
@@ -99,10 +104,65 @@ namespace GeoGlow.EditorTools
                 ? "Mobile URP renderer: FOUND (add ARBackgroundRendererFeature to it)"
                 : "Mobile URP renderer: not found");
 
+            // ARCore's build processor removes its native .aar files unless the loader is enabled, so a
+            // provider that is merely installed but not enabled still produces a build with no AR.
+            report.Add(AndroidARCoreEnabled()
+                ? "Android ARCore enabled for build: yes"
+                : "Android ARCore enabled for build: NO - AR libraries will be stripped from the APK");
+
             report.Add("AR scene exists: " + (SceneExists() ? "yes" : "no - run GeoGlow/Build AR Scene"));
             report.Add("Android min SDK: " + PlayerSettings.Android.minSdkVersion);
 
             Debug.Log("GeoGlow AR setup report:\n  " + string.Join("\n  ", report));
+        }
+
+        /// <summary>
+        /// The XR settings Unity created for the Android build target, or null when XR Management has never
+        /// been configured for Android.
+        /// </summary>
+        private static XRGeneralSettings AndroidARSettings()
+        {
+            return UnityEditor.XR.Management.XRGeneralSettingsPerBuildTarget
+                .XRGeneralSettingsForBuildTarget(BuildTargetGroup.Android);
+        }
+
+        /// <summary>
+        /// True when ARCore is assigned to the Android provider list. This is the same condition ARCore's own
+        /// build processor uses before copying its native runtime into the APK, so it decides whether the app
+        /// can start an AR session at all.
+        /// </summary>
+        private static bool AndroidARCoreEnabled()
+        {
+            XRGeneralSettings android = AndroidARSettings();
+            if (android == null || android.Manager == null)
+                return false;
+
+            return android.Manager.activeLoaders.Any(loader =>
+                loader != null &&
+                loader.GetType().Name.IndexOf("ARCore", StringComparison.Ordinal) >= 0);
+        }
+
+        /// <summary>
+        /// One-line verdict plus every registered Android loader, so a build with no AR provider is obvious
+        /// before it ships instead of showing up as a black screen on a phone.
+        /// </summary>
+        private static string AndroidLoaderSummary()
+        {
+            XRGeneralSettings android = AndroidARSettings();
+            if (android == null || android.Manager == null)
+                return "Android XR providers: MISSING - enable ARCore under XR Plug-in Management > Android";
+
+            string[] names = android.Manager.activeLoaders
+                .Where(loader => loader != null)
+                .Select(loader => loader.GetType().Name)
+                .ToArray();
+
+            if (AndroidARCoreEnabled())
+                return "Android XR providers: " + string.Join(", ", names);
+
+            return "Android XR providers: NONE - AR cannot start on device. Enable ARCore under "
+                   + "XR Plug-in Management > Android. (registered: "
+                   + (names.Length == 0 ? "nothing" : string.Join(", ", names)) + ")";
         }
 
         private static bool SceneExists()
@@ -259,8 +319,22 @@ namespace GeoGlow.EditorTools
             SetPrivateReference(hud, "statusText", status);
             SetPrivateReference(hud, "detailText", detail);
 
-            var unsupported = CreatePanel(canvasObject.transform, "AR Unsupported Panel",
-                "AR is not available on this device.\nCamera preview and compass navigation stay active.");
+            // A session that failed with no provider loader is a build-configuration fault, not a device
+            // limitation, so say that instead of blaming the phone.
+            string unsupportedMessage;
+            if (AndroidARCoreEnabled())
+            {
+                unsupportedMessage = "This device has no ARCore support.\n"
+                                     + "Camera preview and compass navigation stay active.";
+            }
+            else
+            {
+                // Do not blame the phone for a build that shipped without an AR provider.
+                unsupportedMessage = "No AR provider in this build.\n"
+                                     + "Enable ARCore under XR Plug-in Management > Android, then rebuild.";
+            }
+
+            var unsupported = CreatePanel(canvasObject.transform, "AR Unsupported Panel", unsupportedMessage);
 
             var controller = FindInScene<ArSessionController>();
             if (controller != null)
