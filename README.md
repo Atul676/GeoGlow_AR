@@ -6,8 +6,8 @@ you walk and turn.
 
 - **Unity 6000.3.23f1** (Unity 6.3 LTS), URP, IL2CPP, Android
 - **AR**: AR Foundation 6.3 + Google ARCore XR Plug-in
-- **Fallback**: on devices without ARCore (or in the Editor without XR Simulation) the app keeps
-  working with a camera preview, compass bearing and distance
+- **Fallback**: on devices without ARCore the app keeps working with a camera preview, compass
+  bearing and distance
 
 ## What changed from the pre-AR version
 
@@ -71,8 +71,14 @@ Assets/
    from Build Settings on purpose: a build entry pointing at a scene that does not exist would make the
    player fail to start, so the EditMode tests assert that every registered build scene exists on disk.
 5. **Verify.** `GeoGlow > AR Setup Report` prints what is still missing.
-6. **Editor iteration.** Install `com.unity.xr.arfoundation` 6.3 and enable
-   **XR Plug-in Management > Play Mode > XR Simulation** to walk around the campus virtually.
+6. **Test on a device.** This project is tested on hardware only — **Build and Run** to an
+   ARCore-capable phone. No XR Simulation provider is installed, so pressing Play in the Editor gives
+   you no AR camera; that is expected, not a bug. The navigation core (geodesy, arrival, hand-off)
+   is covered by EditMode tests that need no device.
+
+   For quick iteration without a full build, Unity Remote 5 can stream the game view to a phone, but
+   it does **not** provide AR tracking, the device camera, or real GPS/compass readings — use it for
+   UI layout checks only, never for verifying placement.
 
 ## Build and run (Android)
 

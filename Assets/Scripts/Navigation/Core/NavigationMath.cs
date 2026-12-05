@@ -121,6 +121,37 @@ namespace GeoGlow.Navigation
             return delta;
         }
 
+        /// <summary>
+        /// Session yaw of geographic north, from the camera's current session yaw and compass yaw.
+        ///
+        /// ARCore and ARKit pick an arbitrary session frame at launch, so a compass bearing cannot be used as
+        /// a session direction directly. At the sampling instant the camera faces compass yaw C and session
+        /// yaw S, so bearing b maps to session yaw (b + S - C); north is b = 0, giving S - C.
+        ///
+        /// Getting this sign backwards rotates every placement by the launch facing, which is invisible if the
+        /// user happens to open the app facing north - so it is pinned by tests.
+        /// </summary>
+        public static float WorldNorthToSessionYaw(float cameraSessionYaw, float compassYaw)
+        {
+            return NormalizeDegrees(cameraSessionYaw - compassYaw);
+        }
+
+        /// <summary>
+        /// Rotates a compass-frame offset (X east, Z north) into AR session space by
+        /// <paramref name="worldNorthYaw"/>. A bearing b maps to session yaw (b + worldNorthYaw), so the
+        /// offset becomes (east*cos + north*sin, north*cos - east*sin). Magnitude is preserved.
+        /// </summary>
+        public static void CompassOffsetToSession(float east, float north, float worldNorthYaw,
+            out float sessionX, out float sessionZ)
+        {
+            float radians = worldNorthYaw * (float)(Math.PI / 180d);
+            float sin = (float)Math.Sin(radians);
+            float cos = (float)Math.Cos(radians);
+
+            sessionX = east * cos + north * sin;
+            sessionZ = north * cos - east * sin;
+        }
+
         /// <summary>Rewraps an angle into [0, 360).</summary>
         public static float NormalizeDegrees(float degrees)
         {

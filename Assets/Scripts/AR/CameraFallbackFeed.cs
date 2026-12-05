@@ -4,8 +4,8 @@ using UnityEngine;
 namespace GeoGlow.AR
 {
     /// <summary>
-    /// Live AR camera preview for devices that cannot run an AR session (no ARCore, standalone builds,
-    /// Editors without XR Simulation). AR tracking is the primary path; this keeps the app useful instead of
+    /// Live AR camera preview for devices that cannot run an AR session (no ARCore, no Google Play Services
+    /// for AR, standalone builds). AR tracking is the primary path; this keeps the app useful instead of
     /// showing a black screen when AR services are missing.
     /// </summary>
     [DisallowMultipleComponent]

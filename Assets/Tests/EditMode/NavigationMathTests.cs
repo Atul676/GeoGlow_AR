@@ -138,6 +138,94 @@ namespace GeoGlow.Tests
         }
 
         [Test]
+        public void WorldNorthToSessionYaw_LaunchFacingNorth_IsZero()
+        {
+            // Camera faces north (session yaw 0) and the compass agrees: north is straight ahead.
+            Assert.AreEqual(0f, NavigationMath.WorldNorthToSessionYaw(0f, 0f), 0.001f);
+        }
+
+        [Test]
+        public void WorldNorthToSessionYaw_LaunchFacingWest_PutsNorthOnTheRight()
+        {
+            // Camera faces west (compass 270) in a session frame it defines as yaw 0. North is then +90,
+            // i.e. to the user's right. This is the case the old sign error got backwards.
+            float yaw = NavigationMath.WorldNorthToSessionYaw(0f, 270f);
+            Assert.AreEqual(90f, yaw, 0.001f);
+        }
+
+        [Test]
+        public void WorldNorthToSessionYaw_FollowsTheBearingPlusOffsetRule()
+        {
+            // A bearing b must map to session yaw (b + worldNorthYaw) for any launch facing.
+            for (float cameraSessionYaw = 0f; cameraSessionYaw < 360f; cameraSessionYaw += 37f)
+            {
+                for (float compassYaw = 0f; compassYaw < 360f; compassYaw += 53f)
+                {
+                    float worldNorth = NavigationMath.WorldNorthToSessionYaw(cameraSessionYaw, compassYaw);
+                    // Reconstruct the camera's own session yaw from north plus the compass reading.
+                    float reconstructed = NavigationMath.NormalizeDegrees(worldNorth + compassYaw);
+                    Assert.AreEqual(NavigationMath.NormalizeDegrees(cameraSessionYaw), reconstructed, 0.01f);
+                }
+            }
+        }
+
+        [Test]
+        public void CompassOffsetToSession_ZeroOffset_StaysAtOrigin()
+        {
+            NavigationMath.CompassOffsetToSession(0f, 0f, 123f, out float x, out float z);
+            Assert.AreEqual(0f, x, 0.0001f);
+            Assert.AreEqual(0f, z, 0.0001f);
+        }
+
+        [Test]
+        public void CompassOffsetToSession_NorthWithNorthAtZero_PointsAlongZ()
+        {
+            NavigationMath.CompassOffsetToSession(0f, 100f, 0f, out float x, out float z);
+            Assert.AreEqual(0f, x, 0.01f);
+            Assert.AreEqual(100f, z, 0.01f);
+        }
+
+        [Test]
+        public void CompassOffsetToSession_EastWithNorthAtZero_PointsAlongX()
+        {
+            NavigationMath.CompassOffsetToSession(100f, 0f, 0f, out float x, out float z);
+            Assert.AreEqual(100f, x, 0.01f);
+            Assert.AreEqual(0f, z, 0.01f);
+        }
+
+        [Test]
+        public void CompassOffsetToSession_PreservesDistanceForAnyNorthOffset()
+        {
+            const float east = 63f;
+            const float north = -88f;
+
+            for (float worldNorthYaw = 0f; worldNorthYaw < 360f; worldNorthYaw += 29f)
+            {
+                NavigationMath.CompassOffsetToSession(east, north, worldNorthYaw, out float x, out float z);
+                float magnitude = (float)System.Math.Sqrt(x * x + z * z);
+                Assert.AreEqual((float)System.Math.Sqrt(east * east + north * north), magnitude, 0.01f,
+                    "rotation must not change how far away the destination is");
+            }
+        }
+
+        [Test]
+        public void CompassOffsetToSession_MatchesTheBearingToYawRule()
+        {
+            // The rotation is only correct if the resulting yaw equals (bearing + worldNorthYaw).
+            const float east = 40f;
+            const float north = 90f;
+            float bearing = NavigationMath.BearingToYaw(0d, 0d, east / 111195d, north / 111195d);
+
+            for (float worldNorthYaw = 0f; worldNorthYaw < 360f; worldNorthYaw += 41f)
+            {
+                NavigationMath.CompassOffsetToSession(east, north, worldNorthYaw, out float x, out float z);
+                float yaw = NavigationMath.NormalizeDegrees((float)(System.Math.Atan2(x, z) * 180d / System.Math.PI));
+                float expected = NavigationMath.NormalizeDegrees(bearing + worldNorthYaw);
+                Assert.AreEqual(expected, yaw, 0.05f);
+            }
+        }
+
+        [Test]
         public void NormalizeDegrees_HandlesNegativesAndOverflow()
         {
             Assert.AreEqual(350f, NavigationMath.NormalizeDegrees(-10f), 0.001f);

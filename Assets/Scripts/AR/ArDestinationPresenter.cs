@@ -134,14 +134,16 @@ namespace GeoGlow.AR
             if (!show)
                 return;
 
-            // The arrow is a child of the camera, so its local yaw is already camera-relative. Taking the
-            // world yaw straight from the binding keeps it consistent with the waypoint and corrects for both
-            // compass drift and the placement fallback when there is no GPS fix yet.
-            float desiredYaw = session.BearingDegrees;
+            // The arrow is a child of the camera, so it needs a camera-relative yaw. The binding derives that
+            // from the content's actual world position, which keeps the arrow and the waypoint consistent and
+            // needs no compass value here.
+            float desiredYaw;
             if (worldBinding != null && worldBinding.HasPlacement)
-                desiredYaw = worldBinding.ContentYaw;
-            else if (!session.HasCompass)
-                desiredYaw = 0f; // Straight ahead beats confidently pointing the wrong way.
+                desiredYaw = worldBinding.ArrowYawRelativeToCamera;
+            else if (session.HasCompass)
+                desiredYaw = 0f; // No anchor yet: straight ahead beats confidently pointing the wrong way.
+            else
+                desiredYaw = 0f;
 
             currentArrowYaw = Mathf.MoveTowardsAngle(currentArrowYaw, desiredYaw, arrowTurnSpeed * Time.deltaTime);
             arrowVisual.localRotation = Quaternion.Euler(0f, currentArrowYaw, 0f);

@@ -69,7 +69,7 @@ namespace GeoGlow.EditorTools
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
 
-            Debug.Log("GeoGlow AR scene built at " + ScenePath + ". Open it and press Play with XR Simulation enabled.");
+            Debug.Log("GeoGlow AR scene built at " + ScenePath + ". Build and Run to a device to test: the Editor has no AR camera without a simulation provider.");
         }
 
         [MenuItem("GeoGlow/AR Setup Report", priority = 21)]
@@ -175,10 +175,18 @@ namespace GeoGlow.EditorTools
         {
             var systems = new GameObject("[AR Systems]");
 
+            // Geo content is parented to the XR Origin so it lives in AR session space: the camera then moves
+            // through it by AR tracking alone and the waypoint keeps its real-world spot.
+            var contentRoot = new GameObject("Geo Content");
+            contentRoot.transform.SetParent(xrOrigin != null ? xrOrigin.transform : systems.transform, false);
+            contentRoot.transform.localPosition = Vector3.zero;
+            contentRoot.transform.localRotation = Quaternion.identity;
+
             var binding = systems.AddComponent<ArWorldBinding>();
             SetPrivateReference(binding, "arCamera", arCamera != null ? arCamera.transform : null);
+            SetPrivateReference(binding, "contentRoot", contentRoot.transform);
 
-            var session = systems.AddComponent<ArSessionController>();
+            systems.AddComponent<ArSessionController>();
             systems.AddComponent<ArPermissionGate>();
 
             var presenter = systems.AddComponent<ArDestinationPresenter>();

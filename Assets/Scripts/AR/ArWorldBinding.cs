@@ -6,10 +6,18 @@ namespace GeoGlow.AR
     /// <summary>
     /// Anchors latitude/longitude navigation content into the AR world.
     ///
-    /// Horizon-based georeferencing: the device's GPS position at the moment the first fix arrives becomes the
-    /// origin of the AR session, and the compass decides which way the world's north is. AR tracking supplies
-    /// the metric motion, so content stays on the same real-world spot while the user walks and turns instead
-    /// of sliding along with the camera.
+    /// The content is placed <b>once</b>, in AR session space, and then left alone: the AR camera moves through
+    /// the scene as the user walks, so the waypoint stays on the same real-world spot. GPS supplies the initial
+    /// offset and the distance readout, and the compass supplies the true-north rotation.
+    ///
+    /// Two things this deliberately does not do, because both were visible bugs on device:
+    ///
+    /// 1. It never treats compass-frame east/north as session x/z. ARCore and ARKit choose an arbitrary
+    ///    session frame at launch, so a raw bearing has to be rotated by the launch facing. See
+    ///    <see cref="worldNorthYaw"/>.
+    /// 2. It never nudges content to satisfy the camera near plane. Moving the anchor to make it visible would
+    ///    break the only promise AR makes - that the object is where it is. The arrow (camera-parented) handles
+    ///    near-field legibility instead.
     /// </summary>
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(100)]
@@ -22,15 +30,12 @@ namespace GeoGlow.AR
         [Tooltip("Optional parent that holds every geo-anchored object. Defaults to this transform.")]
         [SerializeField] private Transform contentRoot;
 
-        [Tooltip("Used when the compass is unusable, so people outside a building still see a sane direction.")]
-        [SerializeField] private bool fallBackToCameraForward = true;
-
         [Header("Tuning")]
         [Tooltip("Distance in metres at which a real-world GPS offset stops being applied. Beyond this only the bearing is used.")]
         [SerializeField] private float maxGeoOffsetMeters = 250f;
 
-        [Tooltip("Keep content at least this far away so it never clips the AR camera's near plane.")]
-        [SerializeField] private float nearPlanePadding = 0.75f;
+        [Tooltip("Re-anchor once the GPS-implied position disagrees with the current anchor by this many metres, which absorbs AR drift.")]
+        [SerializeField] private float reanchorDistanceMeters = 30f;
 
         [Tooltip("Distance in front of the user for the compass fallback when no GPS fix exists.")]
         [SerializeField] private float fallbackForwardDistance = 2.5f;
@@ -39,33 +44,25 @@ namespace GeoGlow.AR
         [SerializeField] private float contentHeightMeters = 1.4f;
 
         [Header("Smoothing")]
-        [Tooltip("Seconds of smoothing applied to the bearing.")]
-        [SerializeField] private float bearingSmoothingSeconds = 0.35f;
+        [Tooltip("Seconds of smoothing applied while the anchor settles. Zero snaps immediately.")]
+        [SerializeField] private float anchorSmoothingSeconds = 0.25f;
 
-        [Tooltip("Seconds of smoothing applied to the geo offset.")]
-        [SerializeField] private float positionSmoothingSeconds = 0.6f;
-
-        private bool originSet;
-        private bool compassOriginSet;
+        private bool anchored;
+        private bool worldNorthKnown;
         private bool hasPlacement;
-        private bool snapNextFrame;
-        private float compassOriginYaw;
-        private double originLatitude;
-        private double originLongitude;
+        private float worldNorthYaw;
+        private Vector3 anchorSessionPosition;
+        private Vector3 smoothSessionPosition;
+        private float snapBlend;
 
-        private Vector3 targetLocalPosition;
-        private float targetLocalYaw;
-        private Vector3 smoothLocalPosition;
-        private float smoothLocalYaw;
-
-        /// <summary>Distance from the user to the destination, in metres.</summary>
+        /// <summary>Distance from the AR camera to the anchored content, in metres.</summary>
         public float DistanceMeters { get; private set; }
 
-        /// <summary>True when the placement came from a real GPS fix rather than the compass fallback.</summary>
-        public bool HasGeoOrigin => originSet;
+        /// <summary>True when the anchor came from a real GPS fix rather than the compass fallback.</summary>
+        public bool HasGeoAnchor => anchored;
 
         /// <summary>True when the compass supplied the world's north.</summary>
-        public bool HasCompassOrigin => compassOriginSet;
+        public bool HasCompassOrigin => worldNorthKnown;
 
         /// <summary>True when the destination has a usable place in the AR world this frame.</summary>
         public bool HasPlacement => hasPlacement;
@@ -73,12 +70,33 @@ namespace GeoGlow.AR
         public Transform ContentRoot => contentRoot;
         public Transform ArCamera => arCamera;
 
-        /// <summary>World-space position the destination content should occupy right now.</summary>
+        /// <summary>World-space position the destination content occupies.</summary>
         public Vector3 ContentWorldPosition =>
-            contentRoot != null ? contentRoot.TransformPoint(smoothLocalPosition) : smoothLocalPosition;
+            contentRoot != null ? contentRoot.TransformPoint(smoothSessionPosition) : smoothSessionPosition;
 
-        /// <summary>Yaw, in Unity degrees, the destination content should face.</summary>
-        public float ContentYaw => smoothLocalYaw;
+        /// <summary>Yaw, in Unity degrees, that the destination content should face.</summary>
+        public float ContentYaw { get; private set; }
+
+        /// <summary>
+        /// Yaw the arrow needs, relative to the camera. Because the arrow is parented to the camera this is a
+        /// plain difference between the direction to the content and the camera's own facing.
+        /// </summary>
+        public float ArrowYawRelativeToCamera
+        {
+            get
+            {
+                if (!hasPlacement || arCamera == null)
+                    return 0f;
+
+                Vector3 toContent = ContentWorldPosition - arCamera.position;
+                toContent.y = 0f;
+                if (toContent.sqrMagnitude < 0.0001f)
+                    return 0f;
+
+                float worldYaw = Mathf.Atan2(toContent.x, toContent.z) * Mathf.Rad2Deg;
+                return Mathf.DeltaAngle(arCamera.eulerAngles.y, worldYaw);
+            }
+        }
 
         private void Awake()
         {
@@ -88,9 +106,9 @@ namespace GeoGlow.AR
             if (arCamera == null && Camera.main != null)
                 arCamera = Camera.main.transform;
 
-            contentRoot.localPosition = new Vector3(0f, contentHeightMeters, 0f);
-            smoothLocalPosition = contentRoot.localPosition;
-            snapNextFrame = true;
+            contentRoot.localPosition = Vector3.zero;
+            contentRoot.localRotation = Quaternion.identity;
+            snapBlend = 1f;
         }
 
         private void LateUpdate()
@@ -99,150 +117,144 @@ namespace GeoGlow.AR
             if (session == null || arCamera == null)
                 return;
 
-            UpdateOrigin(session);
-            UpdatePlacement(session);
+            if (!worldNorthKnown && session.HasCompass)
+            {
+                // Session yaw of geographic north.
+                //
+                // At this instant the camera faces compass yaw C and session yaw S, so any compass bearing b
+                // maps to session yaw (b + S - C). North is b = 0, therefore the session yaw of north is
+                // S - C. Getting this sign backwards rotates every placement by the launch facing, which is
+                // invisible if the user happened to open the app facing north.
+                worldNorthYaw = NavigationMath.WorldNorthToSessionYaw(
+                    arCamera.eulerAngles.y, session.CompassYaw);
+                worldNorthKnown = true;
+                anchored = false;
+            }
 
-            if (!hasPlacement)
+            if (session.Target == null)
+            {
+                hasPlacement = false;
                 return;
-
-            float deltaTime = Time.deltaTime < 0f ? 0f : Time.deltaTime;
-            if (snapNextFrame || deltaTime <= 0f)
-            {
-                smoothLocalPosition = targetLocalPosition;
-                smoothLocalYaw = targetLocalYaw;
-                snapNextFrame = false;
-            }
-            else
-            {
-                smoothLocalPosition = Vector3.Lerp(
-                    smoothLocalPosition, targetLocalPosition, Smoothing(positionSmoothingSeconds, deltaTime));
-                smoothLocalYaw = Mathf.LerpAngle(
-                    smoothLocalYaw, targetLocalYaw, Smoothing(bearingSmoothingSeconds, deltaTime));
             }
 
-            contentRoot.localPosition = smoothLocalPosition;
-            contentRoot.localRotation = Quaternion.Euler(0f, smoothLocalYaw, 0f);
+            UpdateAnchor(session);
+            ApplyAnchor(session);
         }
 
-        /// <summary>Re-anchors the world to the current reading. Call when the user has walked far from the origin.</summary>
+        /// <summary>Forces a fresh anchor from the current GPS fix and camera pose.</summary>
         public void RebaseOrigin()
         {
-            originSet = false;
-            compassOriginSet = false;
-            snapNextFrame = true;
+            anchored = false;
+            snapBlend = 1f;
         }
 
-        private void UpdateOrigin(NavigationSession session)
+        private void UpdateAnchor(NavigationSession session)
         {
-            if (!originSet && session.HasLocationFix)
+            if (!anchored && session.HasLocationFix && worldNorthKnown)
             {
-                originLatitude = session.Fix.Latitude;
-                originLongitude = session.Fix.Longitude;
-                originSet = true;
-                snapNextFrame = true;
+                anchorSessionPosition = ComputeSessionPosition(session, session.Fix.Latitude, session.Fix.Longitude);
+                anchored = true;
+                smoothSessionPosition = anchorSessionPosition;
+                snapBlend = 0f;
+                return;
             }
 
-            if (!compassOriginSet && session.HasCompass)
+            if (!anchored)
+                return;
+
+            // Absorb AR drift: if the GPS-implied spot has wandered well away from the anchor, re-anchor once.
+            if (session.HasLocationFix && reanchorDistanceMeters > 0f)
             {
-                // Bias so that the camera faces north when local yaw reads zero.
-                compassOriginYaw = session.CompassYaw - arCamera.eulerAngles.y;
-                compassOriginSet = true;
-                snapNextFrame = true;
+                Vector3 geo = ComputeSessionPosition(session, session.Fix.Latitude, session.Fix.Longitude);
+                if ((geo - anchorSessionPosition).sqrMagnitude >
+                    reanchorDistanceMeters * reanchorDistanceMeters)
+                {
+                    anchorSessionPosition = geo;
+                    snapBlend = 0f;
+                }
             }
         }
 
-        private void UpdatePlacement(NavigationSession session)
+        /// <summary>
+        /// Places the content relative to the camera pose captured at anchor time. The camera then moves through
+        /// session space by itself, so the content keeps its real-world spot without any per-frame correction.
+        /// </summary>
+        private Vector3 ComputeSessionPosition(NavigationSession session, double fixLatitude, double fixLongitude)
+        {
+            NavigationMath.LatLonToLocalMeters(
+                fixLatitude, fixLongitude,
+                session.Target.Latitude, session.Target.Longitude,
+                out float targetEast, out float targetNorth);
+
+            float magnitude = Mathf.Sqrt(targetEast * targetEast + targetNorth * targetNorth);
+            if (magnitude > maxGeoOffsetMeters)
+            {
+                float scale = maxGeoOffsetMeters / magnitude;
+                targetEast *= scale;
+                targetNorth *= scale;
+            }
+
+            // Rotate the compass-frame offset into session space. The math lives in NavigationMath so the
+            // sign conventions are covered by tests rather than trusted.
+            NavigationMath.CompassOffsetToSession(targetEast, targetNorth, worldNorthYaw,
+                out float sessionX, out float sessionZ);
+
+            Vector3 camPosition = arCamera.position;
+            return new Vector3(camPosition.x + sessionX, contentHeightMeters, camPosition.z + sessionZ);
+        }
+
+        private void ApplyAnchor(NavigationSession session)
         {
             hasPlacement = false;
 
-            if (session.Target == null)
-                return;
-
-            DistanceMeters = session.DistanceMeters;
-
-            if (originSet && session.HasLocationFix)
+            if (anchored)
             {
-                // Shift the destination by the distance walked since the origin, so content stays on the same
-                // spot in the real world instead of orbiting the camera.
-                NavigationMath.LatLonToLocalMeters(
-                    originLatitude, originLongitude,
-                    session.Target.Latitude, session.Target.Longitude,
-                    out float targetEast, out float targetNorth);
+                DistanceMeters = Vector3.Distance(arCamera.position, anchorSessionPosition);
 
-                NavigationMath.LatLonToLocalMeters(
-                    originLatitude, originLongitude,
-                    session.Fix.Latitude, session.Fix.Longitude,
-                    out float walkerEast, out float walkerNorth);
-
-                float east = targetEast - walkerEast;
-                float north = targetNorth - walkerNorth;
-                float magnitude = Mathf.Sqrt(east * east + north * north);
-
-                if (magnitude > maxGeoOffsetMeters)
+                float deltaTime = Time.deltaTime < 0f ? 0f : Time.deltaTime;
+                if (anchorSmoothingSeconds <= 0f || snapBlend >= 1f)
                 {
-                    // Too far to represent metrically; keep the true compass bearing at a clamped distance.
-                    float bearingRadians = (compassOriginSet
-                        ? session.CompassYaw - compassOriginYaw
-                        : session.BearingDegrees) * Mathf.Deg2Rad;
-                    east = Mathf.Sin(bearingRadians) * maxGeoOffsetMeters;
-                    north = Mathf.Cos(bearingRadians) * maxGeoOffsetMeters;
-                    magnitude = maxGeoOffsetMeters;
+                    smoothSessionPosition = anchorSessionPosition;
+                    snapBlend = 1f;
+                }
+                else
+                {
+                    smoothSessionPosition = Vector3.Lerp(
+                        smoothSessionPosition, anchorSessionPosition, snapBlend);
+                    snapBlend = Mathf.Min(1f, snapBlend + deltaTime / anchorSmoothingSeconds);
                 }
 
-                float floor = Mathf.Max(nearPlanePadding, 0.5f);
-                if (magnitude < floor)
-                {
-                    if (magnitude < 0.0001f)
-                    {
-                        // Standing exactly on the target: put it where the user is looking.
-                        float forwardRadians = arCamera.eulerAngles.y * Mathf.Deg2Rad;
-                        east = Mathf.Sin(forwardRadians) * floor;
-                        north = Mathf.Cos(forwardRadians) * floor;
-                    }
-                    else
-                    {
-                        east *= floor / magnitude;
-                        north *= floor / magnitude;
-                    }
-                }
-
-                targetLocalPosition = new Vector3(east, contentHeightMeters, north);
-                targetLocalYaw = Mathf.Atan2(east, north) * Mathf.Rad2Deg;
+                contentRoot.position = smoothSessionPosition;
+                ContentYaw = Mathf.Atan2(
+                    anchorSessionPosition.x - arCamera.position.x,
+                    anchorSessionPosition.z - arCamera.position.z) * Mathf.Rad2Deg;
+                contentRoot.rotation = Quaternion.Euler(0f, ContentYaw, 0f);
                 hasPlacement = true;
                 return;
             }
 
-            // No GPS origin yet: still useful. Point the content along the compass bearing relative to the
-            // camera, or straight ahead when even the compass is unavailable.
-            float yaw;
-            if (compassOriginSet && session.HasCompass)
-            {
-                yaw = session.BearingDegrees - compassOriginYaw;
-            }
-            else if (fallBackToCameraForward)
-            {
-                yaw = arCamera.eulerAngles.y;
-            }
-            else
-            {
+            // No anchor yet: park the content in front of the user along the compass bearing, or dead ahead.
+            if (session.Target == null)
                 return;
-            }
 
-            float radians = yaw * Mathf.Deg2Rad;
-            targetLocalPosition = new Vector3(
-                Mathf.Sin(radians) * fallbackForwardDistance,
-                contentHeightMeters,
-                Mathf.Cos(radians) * fallbackForwardDistance);
-            targetLocalYaw = yaw;
+            float yaw;
+            if (worldNorthKnown)
+                yaw = worldNorthYaw + session.BearingDegrees;
+            else
+                yaw = arCamera.eulerAngles.y;
+
+            float forwardRadians = yaw * Mathf.Deg2Rad;
+            Vector3 nearby = arCamera.position + new Vector3(
+                Mathf.Sin(forwardRadians) * fallbackForwardDistance,
+                contentHeightMeters - arCamera.position.y,
+                Mathf.Cos(forwardRadians) * fallbackForwardDistance);
+
+            smoothSessionPosition = nearby;
+            DistanceMeters = fallbackForwardDistance;
+            contentRoot.position = nearby;
+            ContentYaw = yaw;
+            contentRoot.rotation = Quaternion.Euler(0f, yaw, 0f);
             hasPlacement = true;
-        }
-
-        private static float Smoothing(float seconds, float deltaTime)
-        {
-            if (seconds <= 0f)
-                return 1f;
-
-            return 1f - Mathf.Exp(-deltaTime / seconds);
         }
     }
 }
