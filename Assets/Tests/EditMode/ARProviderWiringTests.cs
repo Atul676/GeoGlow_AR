@@ -95,6 +95,24 @@ namespace GeoGlow.Tests
         }
 
         [Test]
+        public void ARCamera_IsDrivenByATrackedPoseDriver()
+        {
+            // Without a Tracked Pose Driver the AR session starts but nothing writes the device pose into
+            // the camera transform, so the view stays frozen at the origin. XROrigin only warns.
+            const string scenePath = "Assets/Scenes/GeoGlowAR.unity";
+            if (!File.Exists(scenePath))
+                Assert.Ignore("AR scene not generated yet - run GeoGlow > Build AR Scene.");
+
+            // Script GUID of Tracked Pose Driver (Input System).
+            const string trackedPoseDriverGuid = "c2fadf230d1919748a9aa21d40f74619";
+            string scene = File.ReadAllText(scenePath);
+
+            StringAssert.Contains(trackedPoseDriverGuid, scene,
+                "The AR scene has no Tracked Pose Driver. The camera will never move with the device: " +
+                "rebuild the scene with GeoGlow > Build AR Scene.");
+        }
+
+        [Test]
         public void ARCoreRequirement_DoesNotExcludeDevices()
         {
             // Requirement.Required adds uses-feature required=true, which hides the app from the Play Store

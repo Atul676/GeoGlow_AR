@@ -69,17 +69,22 @@ Assets/
    If AR ever reports "no provider" on a device, that is a build fault, not a phone limitation: with an
    empty Android loader list XR Management starts no loader at all, so `ARSession.state` stays
    `Unsupported`, the AR camera never initialises and the app drops to the camera-preview fallback.
-3. **Add the AR background renderer feature.** `Assets/Settings/Mobile_Renderer.asset` (the renderer
+3. **The AR camera needs a Tracked Pose Driver.** `GeoGlow > Build AR Scene` adds one, bound to
+   `<XRHMD>/centerEyePosition` and `centerEyeRotation`. Without it the session starts but nothing writes
+   the device pose into the camera transform, so the view sits frozen at the origin while `XROrigin`
+   only logs a warning. If you build the AR scene by hand, add
+   **XR > Tracked Pose Driver (Input System)** to `AR Camera` and set those two bindings.
+4. **Add the AR background renderer feature.** `Assets/Settings/Mobile_Renderer.asset` (the renderer
    used by the Mobile quality level, which is the Android default) needs **ARBackgroundRendererFeature**
    in its Renderer Features list. Without it the camera background renders black on device.
-4. **Build the AR scene.** `GeoGlow > Build AR Scene`. It writes `Assets/Scenes/GeoGlowAR.unity` **and**
+5. **Build the AR scene.** `GeoGlow > Build AR Scene`. It writes `Assets/Scenes/GeoGlowAR.unity` **and**
    registers it in Build Settings right after the home scene. Until you run this, the AR scene is absent
    from Build Settings on purpose: a build entry pointing at a scene that does not exist would make the
    player fail to start, so the EditMode tests assert that every registered build scene exists on disk.
-5. **Verify.** `GeoGlow > AR Setup Report` prints what is still missing. The line
+6. **Verify.** `GeoGlow > AR Setup Report` prints what is still missing. The line
    `Android XR providers:` is the decisive one — it must name `ARCoreLoader`. If it says `NONE`, the
    build ships without AR.
-6. **Test on a device.** This project is tested on hardware only — **Build and Run** to an
+7. **Test on a device.** This project is tested on hardware only — **Build and Run** to an
    ARCore-capable phone. No XR Simulation provider is installed, so pressing Play in the Editor gives
    you no AR camera; that is expected, not a bug. The navigation core (geodesy, arrival, hand-off)
    is covered by EditMode tests that need no device.

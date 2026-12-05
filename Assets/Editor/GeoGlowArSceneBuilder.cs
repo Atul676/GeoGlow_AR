@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using GeoGlow.AR;
 using GeoGlow.Navigation;
@@ -29,6 +30,10 @@ namespace GeoGlow.EditorTools
     public static class GeoGlowArSceneBuilder
     {
         private const string ScenePath = "Assets/Scenes/GeoGlowAR.unity";
+
+        // Script GUID of Tracked Pose Driver (Input System). The scene YAML references it as m_Script, so its
+        // presence is how we tell a tracked AR camera from one that will sit frozen at the origin.
+        private const string TrackedPoseDriverGuid = "c2fadf230d1919748a9aa21d40f74619";
         private const string ArrowPrefabPath = "Assets/Prefabs/GPS_Arrow_ProBuilder.prefab";
         private const string WaypointPrefabPath = "Assets/Prefabs/Destination_WayPoint.prefab";
         private const string HomeSceneName = "GeoGlowHome";
@@ -111,6 +116,19 @@ namespace GeoGlow.EditorTools
                 : "Android ARCore enabled for build: NO - AR libraries will be stripped from the APK");
 
             report.Add("AR scene exists: " + (SceneExists() ? "yes" : "no - run GeoGlow/Build AR Scene"));
+
+            // A scene whose camera has no Tracked Pose Driver starts a session but never moves the camera:
+            // the phone pose is never written into the transform.
+            if (File.Exists(ScenePath))
+            {
+                string sceneText = File.ReadAllText(ScenePath);
+                bool hasPoseDriver = sceneText.IndexOf(TrackedPoseDriverGuid, StringComparison.Ordinal) >= 0;
+
+                report.Add(hasPoseDriver
+                    ? "AR camera tracking: Tracked Pose Driver present"
+                    : "AR camera tracking: MISSING Tracked Pose Driver - rebuild the scene, the camera will not move");
+            }
+
             report.Add("Android min SDK: " + PlayerSettings.Android.minSdkVersion);
 
             Debug.Log("GeoGlow AR setup report:\n  " + string.Join("\n  ", report));
@@ -206,6 +224,18 @@ namespace GeoGlow.EditorTools
 
             cameraObject.AddComponent<AudioListener>();
 
+            // Without a Tracked Pose Driver nothing writes the AR device pose into this transform: the
+            // session runs, but the camera stays at the origin and never moves with the phone. XROrigin
+            // logs a warning rather than failing, so this is easy to ship broken.
+            var poseDriver = cameraObject.AddComponent<UnityEngine.InputSystem.XR.TrackedPoseDriver>();
+            poseDriver.trackingType = UnityEngine.InputSystem.XR.TrackedPoseDriver.TrackingType.RotationAndPosition;
+            poseDriver.updateType =
+                UnityEngine.InputSystem.XR.TrackedPoseDriver.UpdateType.UpdateAndBeforeRender;
+            poseDriver.ignoreTrackingState = false;
+            poseDriver.positionInput = CreatePoseAction("Center Eye Position", "Vector3", "<XRHMD>/centerEyePosition");
+            poseDriver.rotationInput = CreatePoseAction("Center Eye Rotation", "Quaternion", "<XRHMD>/centerEyeRotation");
+            poseDriver.trackingStateInput = CreatePoseAction("Center Eye Tracking State", "Integer", "<XRHMD>/trackingState");
+
 #if AR_AVAILABLE
             // AR Foundation 6.x replaced ARSessionOrigin with XROrigin (shipped in Unity.XR.CoreUtils).
 #if AR_ORIGIN_AVAILABLE
@@ -229,6 +259,23 @@ namespace GeoGlow.EditorTools
 #endif
 
             return origin;
+        }
+
+        /// <summary>
+        /// Builds an input action that reads one XR HMD control. Defining the actions here instead of shipping
+        /// an actions asset keeps the AR scene self-contained and version-independent.
+        /// </summary>
+        private static UnityEngine.InputSystem.InputActionProperty CreatePoseAction(
+            string name, string controlType, string binding)
+        {
+            // Same construction TrackedPoseDriver.Reset() uses, plus an explicit binding, so no .inputactions
+            // asset has to be shipped alongside the scene.
+            var action = new UnityEngine.InputSystem.InputAction(
+                name, UnityEngine.InputSystem.InputActionType.Value, expectedControlType: controlType);
+
+            action.AddBinding(binding);
+
+            return new UnityEngine.InputSystem.InputActionProperty(action);
         }
 
         private static void CreateSessionSupport(GameObject xrOrigin, Camera arCamera)
